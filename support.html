@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Brickwall Help</title>
+<meta name="description" content="How to use Brickwall, answers to common questions, and how to reach us.">
+<link rel="icon" type="image/png" href="brickwall-icon.png">
+<link rel="apple-touch-icon" href="brickwall-icon.png">
+<link rel="stylesheet" href="fonts/patrick-hand.css">
+<style>
+  :root { --ink: #1f2328; --muted: #6b7280; --line: #ece4da; --outline: #4a1f14; --brick: #e8734f; --cream: #fff6ea;
+    --hand: "Patrick Hand", "Comic Sans MS", cursive; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #fff; color: var(--ink); font: 17px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 720px; margin: 0 auto; padding: calc(20px + env(safe-area-inset-top)) 20px 64px; }
+  nav { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 36px; font-size: 15px; }
+  nav a { color: var(--muted); text-decoration: none; }
+  nav a:hover { color: var(--ink); }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--ink) !important; }
+  .brand img { width: 32px; height: 32px; border-radius: 8px; }
+  h1, h2 { font-family: var(--hand); font-weight: 400; line-height: 1.1; }
+  h1 { font-size: 46px; margin: 0 0 8px; }
+  h2 { font-size: 30px; margin: 40px 0 10px; }
+  .lead { color: #374151; margin: 0 0 24px; }
+  .contact { display: flex; gap: 16px; align-items: center; padding: 18px 20px; border-radius: 16px; background: var(--cream);
+    border: 2px solid var(--line); margin-bottom: 8px; }
+  .contact .big { font-size: 34px; }
+  .contact p { margin: 0; }
+  details { border-bottom: 1px solid var(--line); }
+  summary { cursor: pointer; padding: 14px 4px; font-weight: 600; list-style: none; display: flex; justify-content: space-between; gap: 12px; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: "+"; color: var(--brick); font-weight: 700; font-size: 20px; line-height: 1; }
+  details[open] summary::after { content: "−"; }
+  details > div { padding: 0 4px 16px; color: #374151; }
+  details p { margin: 0 0 10px; }
+  kbd { font: 600 13px system-ui, sans-serif; background: #f3f4f6; border: 1px solid #d1d5db; border-bottom-width: 2px;
+    border-radius: 5px; padding: 1px 6px; white-space: nowrap; }
+  .plus { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--outline);
+    background: #fff; font: 700 13px/1 system-ui, sans-serif; color: var(--outline); vertical-align: -3px; }
+  a { color: #b4513a; }
+  .todo { background: #fde047; color: var(--outline); padding: 0 4px; border-radius: 4px; font-weight: 600; }
+  footer { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav>
+    <a class="brand" href="./"><img src="brickwall-icon.png" alt="">Brickwall</a>
+    <a href="privacy.html">Privacy policy</a>
+  </nav>
+
+  <h1>Help &amp; support</h1>
+  <p class="lead">Brickwall turns your thoughts into bricks, 320 characters at a time, and lets you build them into a wall. Here's everything you need to know.</p>
+  <p class="lead"><strong>Brick by Brick.</strong></p>
+
+  <div class="contact">
+    <span class="big">✉️</span>
+    <p><strong>Need a hand?</strong> Email <span class="todo">[support email]</span> and we'll get back to you, usually within a couple of days. Please don't send us the contents of your bricks, as we never need them to help you.</p>
+  </div>
+
+  <h2>Getting started</h2>
+  <details><summary>How do I lay a brick?</summary><div>
+    <p>Triple-tap (or triple-click) any empty spot on the board, or tap <strong>+ Brick</strong> at the top and pick a format. The brick zooms in so you can write right on it. Tap once anywhere off the brick when you're done.</p>
+  </div></details>
+  <details><summary>What are the brick formats?</summary><div>
+    <p>Tap <strong>+ Brick</strong> to choose one:</p>
+    <p><strong>Original</strong>: just write. <strong>Heading &amp; paragraph</strong>: a bold title with writing under it. <strong>Columns</strong>: two boxes side by side, like pros and cons. <strong>Rows</strong>: three stacked boxes, like a short to-do list. <strong>Graph</strong>: type one line per bar, a name then a number (like <em>Mon 4</em>), and the brick draws the bars. A line without a number becomes the graph's title.</p>
+    <p>New bricks keep using the format you picked last, including ones laid with the <span class="plus">+</span> bubbles, until you pick another. In themed bricks, <kbd>Enter</kbd> in a heading or row hops to the next box, and the 320 characters count across all the boxes.</p>
+  </div></details>
+  <details><summary>How do I choose where the next brick goes?</summary><div>
+    <p>Tap a brick once to select it. Little <span class="plus">+</span> bubbles appear around it: left, right, and up or down on either side, like real bricks laid half-offset. Tap one, and the next brick is laid on that side.</p>
+    <p>While you're writing, the yellow bubble shows the direction your next brick will go.</p>
+  </div></details>
+  <details><summary>How do I write in a brick or change what it says?</summary><div>
+    <p>Tap a brick once to select it, then tap it again to open it for writing. Everything saves as you type, so there's no save button.</p>
+  </div></details>
+  <details><summary>Why is there a 320-character limit?</summary><div>
+    <p>Each brick is one small thought. Keeping them short makes them quick to write and easy to look back on. When a brick fills up, the counter in its corner says <strong>full!</strong>. Just lay the next one.</p>
+  </div></details>
+  <details><summary>Can I write lists, tally marks or more than one line?</summary><div>
+    <p>Yes. Press <kbd>Enter</kbd> for a new line inside the same brick. The handwriting shrinks to fit as you add lines, and a brick holds about 8 lines. Line breaks count toward the 320 characters.</p>
+    <p>Start a line with <kbd>-</kbd>, <kbd>/</kbd> or <kbd>~</kbd> and pressing <kbd>Enter</kbd> starts the next line with the same mark. Press <kbd>Enter</kbd> on an empty item to end the list.</p>
+  </div></details>
+  <details><summary>Keyboard shortcuts (computer)</summary><div>
+    <p><kbd>Enter</kbd> new line · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> (or <kbd>Shift</kbd>+<kbd>Enter</kbd>) lay the next brick · <kbd>Esc</kbd> done writing</p>
+    <p><kbd>Ctrl</kbd>+<kbd>Z</kbd> undo · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> redo (<kbd>Cmd</kbd> on a Mac). Undo and redo cover everything: bricks, colors, fonts, Day / Night and tips. While you're writing in a brick, undo takes back the last word you typed, one word at a time, and never removes the brick itself.</p>
+    <p>With a brick selected: <kbd>Enter</kbd> open it · <kbd>Delete</kbd> remove it · <kbd>Esc</kbd> deselect</p>
+  </div></details>
+  <details><summary>Can I talk instead of type?</summary><div>
+    <p>Yes. Tap a brick and a 🎙️ bubble appears on its bottom-left corner. Tap it and speak: the brick opens and your words go into it. The bubble turns red while it's listening; tap it again to stop. The first time, Brickwall explains that your browser's speech service (Apple or Google) handles the listening. The button only shows in browsers that support dictation, and your keyboard's own microphone key works too.</p>
+  </div></details>
+
+  <h2>Organizing your wall</h2>
+  <details><summary>How do I move a brick?</summary><div>
+    <p>Press and hold it until it lifts, then drag it. A quick swipe moves the wall instead. Carry it to the edge of the screen and the wall slides along with you, so you can take it anywhere. When you let go, it snaps into the nearest open spot in the brick pattern.</p>
+  </div></details>
+  <details><summary>How do I change a brick's color or font?</summary><div>
+    <p>Tap the brick once. Tap its <strong>🎨</strong> bubble (top-left corner) for a color, or the <strong>Aa</strong> bubble just above it for a font. Each brick keeps its own, and new bricks start in the last color and font you picked. To use one font everywhere, tick <strong>Use it on every brick</strong> in the font list. Colors for the whole wall are in the <strong>⋯</strong> menu under <strong>Brick colors</strong>.</p>
+  </div></details>
+  <details><summary>Can I tidy my wall into a pattern?</summary><div>
+    <p>Once you've laid 27 bricks, open the <strong>⋯</strong> menu and choose <strong>Arrange in patterns</strong>. Pick a pattern, then <strong>Oldest first</strong>, <strong>Newest first</strong> or <strong>Shuffle</strong>. Every brick slides into place, snug against its neighbours, and <strong>Undo</strong> puts them back where they were.</p>
+    <ul>
+      <li><strong>Rows of 3</strong>: a wall 3 bricks wide, row after row.</li>
+      <li><strong>Columns of 3</strong>: a wall 3 bricks tall, filling left to right.</li>
+      <li><strong>Brick wall</strong>: one big wall, at least 5 bricks wide.</li>
+      <li><strong>Diagonal</strong>: staircases of 3 squeezed together into one slanted wall. Choose <strong>↖ Left</strong> or <strong>↗ Right</strong> for which way it climbs.</li>
+    </ul>
+    <p>Rows, Columns and Brick wall all keep the real brick look: every other row is shifted half a brick.</p>
+  </div></details>
+  <details><summary>Can the bricks have space between them?</summary><div>
+    <p>Bricks sit snug together by default. To give them the old roomier gaps, open the <strong>⋯</strong> menu and choose <strong>Spread bricks out</strong>. Choose <strong>Pull bricks together</strong> to close them up again.</p>
+  </div></details>
+  <details><summary>How do I get around the board?</summary><div>
+    <p>Drag empty space to move around. Pinch with two fingers (or use your mouse wheel) to zoom. Double-tap to zoom in, tap with two fingers to zoom out, or tap once and then press and drag up to zoom in (down to zoom out). Flick to glide, just like a map. Tap <strong>Fit</strong> to see every brick at once.</p>
+  </div></details>
+  <details><summary>How do I see when I wrote a brick?</summary><div>
+    <p>Tap the brick once. The date and time it was laid appear just under it.</p>
+  </div></details>
+  <details><summary>I deleted a brick by mistake. Can I get it back?</summary><div>
+    <p>Right after you remove a brick, tap <strong>Undo</strong> at the bottom of the screen, or the <strong>&#8630;</strong> undo button at the top. Undo works until you close Brickwall. After that the brick is gone for good, unless it's in a backup you saved.</p>
+  </div></details>
+  <details><summary>Can I have more than one wall?</summary><div>
+    <p>Not yet. Separate walls (say, one for work and one for personal notes) are planned for a future update.</p>
+  </div></details>
+  <details><summary>How do I hide the tips bar while writing?</summary><div>
+    <p>Tap the <strong>✕</strong> on the right of the tips bar. To bring the tips back, open the <strong>⋯</strong> menu and choose <strong>Show typing tips</strong>. You can replay the welcome guide there too, under <strong>How Brickwall works</strong>.</p>
+  </div></details>
+
+  <h2>Backups &amp; new phones</h2>
+  <details><summary>How do I back up my wall?</summary><div>
+    <p>Open the <strong>⋯</strong> menu and choose <strong>Save a backup</strong>. On iPhone, pick where to save it, for example <strong>Save to Files</strong> or iCloud Drive. On a computer, it downloads as a file named like <code>brickwall-backup-2026-11-15.json</code>.</p>
+    <p>Backups aren't password-protected, so keep the file somewhere private.</p>
+  </div></details>
+  <details><summary>How do I move my wall to a new phone?</summary><div>
+    <p>Save a backup on your old phone to somewhere both phones can reach, like iCloud Drive. On the new phone, open the <strong>⋯</strong> menu, choose <strong>Restore a backup</strong>, and pick the file.</p>
+    <p>Restoring replaces whatever is on the wall now, and Brickwall asks you to confirm first.</p>
+  </div></details>
+  <details><summary>How often should I back up?</summary><div>
+    <p>Your bricks live only on your device, so a backup is the only copy if your phone is lost, broken or replaced. Saving one every week or two is a good habit.</p>
+  </div></details>
+
+  <h2>Passcode &amp; Face ID</h2>
+  <details><summary>How do I lock Brickwall?</summary><div>
+    <p>Open the <strong>⋯</strong> menu and choose <strong>Set a passcode</strong>, then enter 4 digits twice. Brickwall then asks for it every time it opens, and again if you've been away for more than a minute. While it's locked, your wall is hidden, including in the iPhone app switcher.</p>
+    <p>On iPhones with Face ID or Touch ID, you can use that to unlock instead.</p>
+  </div></details>
+  <details><summary>How do I turn the passcode off?</summary><div>
+    <p>Open the <strong>⋯</strong> menu, choose <strong>Turn off passcode</strong>, and enter your current passcode.</p>
+  </div></details>
+  <details><summary>I forgot my passcode</summary><div>
+    <p>We can't reset it for you. Brickwall has no accounts and no copy of your passcode, so there's no back door. On the lock screen, tap <strong>Forgot passcode?</strong> to erase the wall and start fresh. If you saved a backup, you can restore it afterwards.</p>
+  </div></details>
+
+  <h2>Privacy</h2>
+  <details><summary>Can anyone at Brickwall read my bricks?</summary><div>
+    <p>No. Your bricks are saved only on your device and are never sent to us. There's no account, no analytics and no tracking. Read the full <a href="privacy.html">privacy policy</a>.</p>
+  </div></details>
+  <details><summary>Does Brickwall need the internet?</summary><div>
+    <p>No. The app works completely offline.</p>
+  </div></details>
+
+  <h2>Your wellbeing</h2>
+  <details open><summary>If you're going through something hard</summary><div>
+    <p>Brickwall is a good place to get thoughts out of your head, but nobody reads your bricks, so nobody will see one that asks for help. It isn't therapy or an emergency service.</p>
+    <p>If you're thinking about harming yourself or you're in crisis, please reach out to a person now. In the US, call or text <strong>988</strong> (Suicide &amp; Crisis Lifeline), or call <strong>911</strong> in an emergency. Elsewhere, call your local emergency number or find a helpline at <a href="https://findahelpline.com" rel="noopener">findahelpline.com</a>.</p>
+  </div></details>
+
+  <h2>Troubleshooting</h2>
+  <details><summary>My bricks are missing</summary><div>
+    <p>Bricks are saved in the app or browser where you wrote them. If you use Brickwall in a web browser, make sure you're in the same browser on the same device. Clearing your browser's history and website data, or using a private window, erases or hides bricks saved there.</p>
+    <p>If they're gone, you can bring them back with <strong>Restore a backup</strong> from the <strong>⋯</strong> menu, if you saved one.</p>
+  </div></details>
+  <details><summary>A brick says “full!” before 320 characters</summary><div>
+    <p>It has run out of lines, not characters. A brick fits about 8 lines, so with lots of short lines it fills up sooner. Delete a line, or lay a new brick.</p>
+  </div></details>
+  <details><summary>Something else isn't working</summary><div>
+    <p>Email <span class="todo">[support email]</span> and tell us what you tapped and what happened, plus your device and iOS version. Please leave out what your bricks say, as we never need it.</p>
+  </div></details>
+
+  <footer>© 2026 <span class="todo">[your legal name or company]</span> · <a href="privacy.html">Privacy</a> · <a href="terms.html">Terms</a> · <a href="licenses.html">Credits &amp; licenses</a> · <a href="./">Open Brickwall</a></footer>
+</div>
+</body>
+</html>

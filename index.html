@@ -1,0 +1,2364 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- maximum-scale stops iPhone from zooming the page when a brick's textarea gets focus -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Brickwall</title>
+<meta name="description" content="Brickwall: a private place to unload your thoughts. Brick by Brick.">
+<link rel="apple-touch-icon" href="brickwall-icon.png">
+<link rel="icon" type="image/png" href="brickwall-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Brickwall">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#ffffff">
+<!-- The handwriting font ships with the app: works offline and never contacts Google. -->
+<link rel="stylesheet" href="fonts/patrick-hand.css">
+<style>
+  :root {
+    --bw: 260px; --bh: 120px;
+    --ink: #1f2328; --muted: #6b7280; --line: #e5e7eb;
+    --outline: #4a1f14; --brick: #e8734f;
+    --hand: "Patrick Hand", "Comic Sans MS", cursive;
+    --brick-font: var(--hand);
+    /* Day (light) colors; Night overrides them below */
+    --bg: #fff; --panel: #fff; --hover: #f3f4f6; --soft: #fafafa; --body-text: #374151; --rim: var(--outline);
+  }
+  body.night {
+    --ink: #e8eaee; --muted: #9aa1ad; --line: #323844;
+    --bg: #14161b; --panel: #1f232b; --hover: #2a2f39; --soft: #262a33; --body-text: #c9ced6; --rim: #d9c4b8;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  [hidden] { display: none !important; }
+
+  /* Nothing on the wall is shown until storage has loaded and, if a passcode is set, it's been entered. */
+  body.booting #viewport, body.booting #topbar, body.booting #empty, body.booting #hint, body.booting #toast, body.booting #menu, body.booting #kindMenu,
+  body.locked #viewport, body.locked #topbar, body.locked #empty, body.locked #hint, body.locked #toast, body.locked #menu, body.locked #kindMenu { visibility: hidden; }
+
+  /* ---------- whiteboard ---------- */
+  #viewport { position: fixed; inset: 0; cursor: grab; touch-action: none; background-color: var(--bg); overflow: hidden; }
+  #dots { position: absolute; left: 0; top: 0; pointer-events: none; }
+  #viewport.panning { cursor: grabbing; }
+  #world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  /* While the wall is moving it gets its own GPU layer; once it settles it re-draws sharp. */
+  #world.moving { will-change: transform; }
+
+  /* ---------- cartoon bricks ---------- */
+  .brick { position: absolute; width: var(--bw); height: var(--bh); padding: 11px 15px 13px;
+    border: 3px solid var(--outline); border-radius: 14px; cursor: pointer;
+    color: var(--fg, #fff6ea); font-family: var(--brick-font); font-size: 17px; line-height: 1.15;
+    text-shadow: 0 1px 0 var(--tshadow, rgba(0,0,0,.28)); white-space: pre-wrap; word-wrap: break-word; overflow: hidden;
+    background:
+      radial-gradient(circle at 12% 78%, rgba(80,25,12,.28) 0 3px, transparent 4px),
+      radial-gradient(circle at 88% 24%, rgba(80,25,12,.25) 0 2.5px, transparent 3.5px),
+      radial-gradient(circle at 70% 86%, rgba(80,25,12,.22) 0 2px, transparent 3px),
+      radial-gradient(circle at 40% 16%, rgba(255,255,255,.16) 0 2px, transparent 3px),
+      linear-gradient(var(--c1), var(--c2));
+    box-shadow: inset 0 7px 0 rgba(255,255,255,.2), inset 0 -9px 0 rgba(0,0,0,.17), var(--shx, 5px) var(--shy, 6px) 0 var(--outline);
+    transform: rotate(calc(var(--tilt) * var(--tk, 1)));
+    transition: transform .15s, box-shadow .15s; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    contain: layout style; }
+  @media (hover: hover) { .brick:hover { transform: rotate(calc(var(--tilt) * var(--tk, 1))) translateY(-3px); } }
+  .brick.selected { outline: 3px dashed #2563eb; outline-offset: 6px; }
+  .brick.editing { transform: none; cursor: text; outline: none; }
+  .brick.dragging { z-index: 5; transform: rotate(0) scale(1.06); box-shadow: inset 0 7px 0 rgba(255,255,255,.2), inset 0 -9px 0 rgba(0,0,0,.17), 10px 14px 0 rgba(0,0,0,.35); transition: transform .12s, box-shadow .12s; cursor: grabbing; }
+  .brick.pop { animation: pop .3s cubic-bezier(.2,1.6,.4,1); }
+  @keyframes pop { from { transform: scale(.6); opacity: 0; } }
+  .brick textarea { width: 100%; height: 100%; border: 0; outline: none; resize: none; overflow: hidden;
+    background: transparent; color: inherit; font: inherit; text-shadow: inherit; padding: 0; }
+  .brick textarea::placeholder { color: inherit; opacity: .6; }
+  .brick .counter { position: absolute; right: 10px; bottom: 7px; font: 600 10px system-ui, sans-serif;
+    background: rgba(0,0,0,.25); color: #fff; padding: 1px 6px; border-radius: 8px; text-shadow: none; }
+  .brick .counter.full { background: #fde047; color: #4a1f14; }
+
+  /* ---------- themed bricks: heading, columns, rows, graph ---------- */
+  .brick { --rule: color-mix(in srgb, currentColor 38%, transparent); }
+  .fields { display: flex; flex-direction: column; min-height: 100%; }
+  .brick.editing .fields { height: 100%; }
+  .fields > div { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .fields textarea { height: auto; flex: 1 1 0; min-height: 0; }
+  .k-heading .fields > :first-child { flex: none; font-weight: 700; font-size: 1.18em; line-height: 1.2;
+    padding-bottom: 3px; margin-bottom: 4px; border-bottom: 2px solid var(--rule); }
+  .k-heading.editing .fields > textarea:first-child { height: calc(1.2em + 5px); }
+  .k-cols .fields { display: grid; grid-template-columns: 1fr 1fr; }
+  .k-cols .fields > :first-child { padding-right: 8px; }
+  .k-cols .fields > :last-child { padding-left: 8px; border-left: 2px solid var(--rule); }
+  .k-cols.editing .fields > textarea { height: 100%; }
+  .k-rows .fields > div { flex: 1 0 auto; }
+  .k-rows .fields > * + * { border-top: 2px solid var(--rule); padding-top: 3px; margin-top: 3px; }
+  .graph { display: grid; grid-template-columns: auto 1fr auto; gap: 3px 7px; align-items: center; }
+  .graph .gt { grid-column: 1 / -1; font-weight: 700; }
+  .graph .gl { max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .graph .gb { height: .62em; border-radius: 4px; background: var(--rule); overflow: hidden; }
+  .graph .gb i { display: block; height: 100%; border-radius: 4px; background: var(--fg, #fff6ea); }
+  .graph .gv { font-size: .85em; opacity: .9; }
+
+  /* ---------- direction handles, trash, paint, date ---------- */
+  .handle, .trash, .paint, .fontb, .mic-b { position: absolute; width: 28px; height: 28px; border-radius: 50%; padding: 0;
+    border: 3px solid #4a1f14; background: #fff; color: #4a1f14; cursor: pointer;
+    font: 700 16px/1 system-ui, sans-serif; display: grid; place-items: center;
+    box-shadow: 2px 2px 0 #4a1f14; transform: translate(-50%, -50%) scale(var(--hs, 1)); z-index: 6; }
+  .handle:hover { background: var(--brick); color: #fff; }
+  .handle.current { background: #fde047; }
+  .trash, .paint, .mic-b { font-size: 13px; }
+  .trash:hover { background: #fee2e2; }
+  .paint:hover { background: #ede9fe; }
+  /* The font bubble sits just above the 🎨 bubble, scaled the same way, so it never runs into the + bubbles
+     and stays on screen even when a brick fills a phone's width. */
+  .fontb { --fo: 36px; font: 700 13px/1 Georgia, "Times New Roman", serif;
+    transform: translate(-50%, calc(-50% - var(--hs, 1) * var(--fo))) scale(var(--hs, 1)); }
+  .fontb:hover { background: #e0f2fe; }
+  .date { position: absolute; white-space: nowrap; pointer-events: none; z-index: 6;
+    font: 600 12px system-ui, sans-serif; color: var(--muted); background: var(--panel); border: 1px solid var(--line);
+    padding: 3px 9px; border-radius: 999px; transform-origin: 50% 0;
+    transform: translate(-50%, calc(var(--hs, 1) * var(--date-gap))) scale(var(--hs, 1)); --date-gap: 22px; }
+
+  /* ---------- toolbar, undo/redo, menu ---------- */
+  #topbar { position: fixed; top: calc(14px + env(safe-area-inset-top)); left: calc(14px + env(safe-area-inset-left));
+    right: 14px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; z-index: 10; pointer-events: none; }
+  #topbar > * { pointer-events: auto; }
+  #toolbar { display: flex; gap: 6px; align-items: center;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px;
+    box-shadow: 0 4px 16px rgba(0,0,0,.06); }
+  #toolbar .logo { font-weight: 700; padding: 0 8px 0 4px; }
+  #toolbar button { border: 1px solid var(--line); background: var(--panel); border-radius: 7px;
+    padding: 6px 10px; cursor: pointer; font-size: 13px; color: var(--ink); white-space: nowrap; }
+  #toolbar button:hover, #toolbar button.on { background: var(--hover); }
+  #menuBtn { font-weight: 700; letter-spacing: 1px; }
+  #zoomLabel { font-size: 12px; color: var(--muted); min-width: 40px; text-align: center; }
+  /* Ghost undo / redo, sitting just right of the toolbar */
+  #history { display: flex; gap: 6px; }
+  #history button { width: 38px; height: 38px; border-radius: 10px; border: 1px solid var(--line); padding: 0;
+    background: var(--panel); color: var(--ink); font: 600 19px/1 system-ui, sans-serif; cursor: pointer;
+    opacity: .7; box-shadow: 0 4px 16px rgba(0,0,0,.05); transition: opacity .15s; }
+  #history button:hover:not(:disabled) { opacity: 1; }
+  #history button:disabled { opacity: .28; cursor: default; }
+
+  #menu { position: fixed; z-index: 11; min-width: 230px; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; padding: 6px; box-shadow: 0 12px 32px rgba(0,0,0,.12); display: none;
+    max-height: calc(100% - 90px); overflow-y: auto; }
+  #menu.open { display: block; }
+  #menu button { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; border: 0;
+    background: none; padding: 10px 12px; border-radius: 8px; font-size: 14px; color: var(--ink); cursor: pointer; }
+  #menu button:hover { background: var(--hover); }
+  #menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 6px; }
+  #menu .note { font-size: 11px; color: var(--muted); padding: 4px 12px 6px; }
+
+  /* ---------- typing tips bar ---------- */
+  #hint { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 10;
+    background: #1f2328; color: #fff; font-size: 13px; padding: 8px 8px 8px 14px; border-radius: 999px;
+    display: none; align-items: center; gap: 8px; max-width: calc(100% - 32px); border: 1px solid rgba(255,255,255,.08); }
+  #hint.show { display: flex; }
+  #hintText { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #hint b { color: #fde047; }
+  #hintClose { flex: none; width: 24px; height: 24px; border-radius: 50%; border: 0; padding: 0; cursor: pointer;
+    background: rgba(255,255,255,.14); color: #fff; font-size: 12px; line-height: 1; }
+  #hintClose:hover { background: rgba(255,255,255,.28); }
+
+  /* ---------- toast (undo etc.) ---------- */
+  #toast { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translate(-50%, 20px);
+    z-index: 12; background: #1f2328; color: #fff; font-size: 14px; border-radius: 12px; padding: 10px 10px 10px 16px;
+    display: flex; gap: 14px; align-items: center; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s;
+    max-width: calc(100% - 32px); border: 1px solid rgba(255,255,255,.08); }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+  #toast button { border: 0; background: #fde047; color: #4a1f14; font-weight: 700; border-radius: 8px;
+    padding: 6px 12px; cursor: pointer; font-size: 14px; }
+  #toast button:empty { display: none; }
+
+  #empty { position: fixed; inset: 0; display: none; place-items: center; pointer-events: none;
+    color: var(--muted); font-family: var(--hand); font-size: 24px; text-align: center; padding: 16px; }
+  #empty.show { display: grid; }
+
+  /* ---------- dialogs (guide, confirmations, pickers) ---------- */
+  #sheet { position: fixed; inset: 0; z-index: 50; background: rgba(17,24,39,.45); display: none;
+    place-items: center; padding: 16px; }
+  #sheet.open { display: grid; }
+  #sheet .card { width: min(400px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; background: var(--panel); color: var(--ink);
+    border-radius: 18px; padding: 22px; box-shadow: 0 20px 50px rgba(0,0,0,.25); }
+  #sheet h2 { margin: 0 0 10px; font-family: var(--hand); font-size: 28px; font-weight: 400; line-height: 1.1; }
+  #sheet .body { color: var(--body-text); font-size: 15px; line-height: 1.5; }
+  #sheet .body p { margin: 0 0 6px; }
+  #sheet input:not([type=color]):not([type=checkbox]) { width: 100%; margin-top: 12px; padding: 10px 12px; font-size: 16px; border: 1px solid var(--line);
+    border-radius: 10px; outline: none; background: var(--bg); color: var(--ink); }
+  #sheet input:not([type=color]):not([type=checkbox]):focus { border-color: var(--brick); }
+  #sheet .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+  /* Update cards keep their buttons on the left, clear of a host's badge in the bottom-right corner */
+  #sheet .actions.left { justify-content: flex-start; }
+  #sheet .card { position: relative; }
+  /* sticky, so it stays in reach while a long update list is scrolled */
+  .x-close { position: sticky; top: 0; float: right; margin: -10px -10px 0 8px; width: 34px; height: 34px; border-radius: 50%; padding: 0;
+    border: 1px solid var(--line); background: var(--panel); color: var(--muted); font: 600 15px/1 system-ui, sans-serif; cursor: pointer; z-index: 1; }
+  .x-close:hover { background: var(--hover); color: var(--ink); }
+  #sheet .actions button { border: 1px solid var(--line); background: var(--panel); border-radius: 10px; padding: 9px 16px;
+    font-size: 15px; cursor: pointer; color: var(--ink); }
+  #sheet .actions .primary { background: var(--brick); border-color: #4a1f14; color: #fff; font-weight: 600; box-shadow: 2px 2px 0 #4a1f14; }
+  #sheet .actions .danger { background: #b91c1c; border-color: #7f1d1d; color: #fff; font-weight: 600; }
+  .steps { display: flex; gap: 6px; justify-content: center; margin-top: 14px; }
+  .steps i { width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
+  .steps i.on { background: var(--brick); }
+  .art { display: flex; align-items: center; justify-content: center; gap: 6px; height: 104px; margin: 4px 0 12px;
+    background: var(--soft); border-radius: 12px; font-size: 44px; }
+  .mini-brick { width: 160px; height: 66px; border: 3px solid #4a1f14; border-radius: 10px; padding: 7px 10px;
+    font: 15px/1.15 var(--brick-font); color: #fff6ea; text-align: left;
+    background: linear-gradient(#e8734f, #d35a3a); box-shadow: inset 0 5px 0 rgba(255,255,255,.2), inset 0 -6px 0 rgba(0,0,0,.17), 3px 4px 0 #4a1f14; }
+  .mini-plus { width: 26px; height: 26px; border-radius: 50%; border: 3px solid #4a1f14; background: #fde047;
+    font: 700 15px/20px system-ui, sans-serif; color: #4a1f14; text-align: center; }
+  /* what's new list */
+  .news { list-style: none; padding: 0; margin: 4px 0 0; }
+  .news li { display: flex; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); }
+  .news li:first-child { border-top: 0; }
+  .news li span:first-child { flex: none; width: 24px; text-align: center; }
+  .version { display: inline-block; font: 600 12px system-ui, sans-serif; color: var(--muted); border: 1px solid var(--line);
+    border-radius: 999px; padding: 2px 9px; margin-bottom: 8px; }
+  /* color swatches */
+  .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); gap: 10px; margin-top: 12px; }
+  .sw { position: relative; aspect-ratio: 1; border-radius: 11px; border: 3px solid rgba(0,0,0,.28); cursor: pointer; padding: 0;
+    box-shadow: inset 0 4px 0 rgba(255,255,255,.22), inset 0 -5px 0 rgba(0,0,0,.15); }
+  .sw.on { border-color: var(--ink); transform: scale(1.06); }
+  .sw.on::after { content: attr(data-n); position: absolute; right: -7px; top: -7px; width: 20px; height: 20px; border-radius: 50%;
+    background: var(--ink); color: var(--panel); font: 700 11px/20px system-ui, sans-serif; text-align: center; }
+  .sw.custom { background: conic-gradient(#e8734f, #e8b923, #3f9e5a, #3d8bd9, #8a55c9, #d85a9c, #e8734f); display: grid; place-items: center;
+    font: 700 20px/1 system-ui, sans-serif; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.5); overflow: hidden; }
+  .sw.custom.on { border-color: var(--ink); }
+  .label-sm { font: 600 12px system-ui, sans-serif; color: var(--muted); margin-top: 14px; }
+  .label-sm + .swatches { margin-top: 6px; }
+  /* in-app color spectrum: dragging only previews; nothing is applied until "Use this color" */
+  .spectrum { position: relative; height: 150px; border-radius: 12px; margin-top: 12px; touch-action: none; cursor: crosshair;
+    border: 1px solid var(--line); user-select: none; -webkit-user-select: none;
+    background: linear-gradient(to bottom, #fff, rgba(255,255,255,0) 50%, rgba(0,0,0,0) 50%, #000),
+                linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); }
+  .spot { position: absolute; left: 50%; top: 50%; width: 24px; height: 24px; border-radius: 50%; border: 3px solid #fff; pointer-events: none;
+    box-shadow: 0 0 0 1px rgba(0,0,0,.45), 0 2px 6px rgba(0,0,0,.3); transform: translate(-50%, -50%); }
+  .spectrum:not(.touched) .spot { display: none; }
+  .custom-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+  .preview { width: 36px; height: 36px; flex: none; border-radius: 9px; border: 3px solid rgba(0,0,0,.28); background: var(--soft); }
+  .hex { flex: 1; font: 13px ui-monospace, Menlo, monospace; color: var(--muted); }
+  .use { border: 1px solid #4a1f14; background: var(--brick); color: #fff; font-weight: 600; border-radius: 10px; padding: 8px 14px;
+    font-size: 14px; cursor: pointer; box-shadow: 2px 2px 0 #4a1f14; }
+  .use:disabled { opacity: .4; cursor: default; }
+  #sheet input.hex-in { width: 104px; flex: 1; min-width: 0; margin: 0; padding: 7px 10px; font: 15px ui-monospace, Menlo, monospace; text-transform: uppercase; }
+  #sheet input.hex-in.bad { border-color: #dc2626; }
+  /* next-brick color dot on the + Brick button */
+  #addBrick .next { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-left: 6px; vertical-align: 0;
+    border: 1.5px solid rgba(0,0,0,.35); }
+  /* update history */
+  .hist h3 { margin: 16px 0 2px; font: 700 14px system-ui, sans-serif; color: var(--ink); }
+  .hist h3:first-child { margin-top: 4px; }
+  .hist h3 small { font-weight: 400; color: var(--muted); }
+  .motto { font-family: var(--hand); font-size: 34px; color: var(--ink); opacity: .8; margin-bottom: 6px; }
+  .motto-sm { font-family: var(--hand); font-size: 22px; color: var(--muted); margin-top: 6px; }
+  /* dictation */
+  /* dictation: a 🎙️ bubble on the brick you tapped, bottom-left corner */
+  .mic-b:hover { background: #fde4d8; }
+  .mic-b.on { background: #ef4444; border-color: #7f1d1d; box-shadow: 2px 2px 0 #7f1d1d; animation: listen 1.2s ease-in-out infinite; }
+  @keyframes listen { 50% { box-shadow: 0 0 0 9px rgba(239,68,68,.22), 2px 2px 0 #7f1d1d; } }
+  /* phone sideways while writing: hide the top bar so the brick gets the room */
+  @media (orientation: landscape) and (max-height: 540px) { body.typing #topbar { display: none; } }
+  .swatches.shake { animation: shake .35s; }
+  .picks { display: flex; gap: 8px; align-items: center; margin-top: 12px; min-height: 30px; font-size: 13px; color: var(--muted); }
+  .picks i { width: 30px; height: 22px; border-radius: 6px; border: 2px solid rgba(0,0,0,.3); }
+  /* font list */
+  .fonts { display: grid; gap: 8px; margin-top: 10px; }
+  .fonts button { display: flex; justify-content: space-between; align-items: center; gap: 10px; text-align: left; padding: 10px 14px;
+    border-radius: 12px; border: 2px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+  .fonts button.on { border-color: var(--brick); background: var(--hover); }
+  .fonts .sample { font-size: 20px; line-height: 1.2; }
+  .fonts .label { font: 12px system-ui, sans-serif; color: var(--muted); white-space: nowrap; }
+  .allrow { display: flex; gap: 10px; align-items: center; margin-top: 14px; font-size: 14px; color: var(--body-text); cursor: pointer; }
+  .allrow input { width: 18px; height: 18px; accent-color: var(--brick); margin: 0; }
+
+  /* ---------- + Brick format dropdown ---------- */
+  #kindMenu { position: fixed; z-index: 11; width: 280px; max-width: calc(100% - 16px); background: var(--panel); border: 1px solid var(--line);
+    border-radius: 14px; padding: 6px; box-shadow: 0 12px 32px rgba(0,0,0,.14); display: none; }
+  #kindMenu.open { display: block; }
+  #kindMenu .label-sm { margin: 8px 10px 4px; }
+  #kindMenu button { display: flex; gap: 12px; align-items: center; width: 100%; text-align: left; border: 0; background: none;
+    padding: 9px 10px; border-radius: 10px; cursor: pointer; color: var(--ink); font-size: 14px; }
+  #kindMenu button:hover, #kindMenu button.on { background: var(--hover); }
+  #kindMenu button.on::after { content: "✓"; margin-left: auto; color: var(--brick); font-weight: 700; }
+  #kindMenu small { display: block; color: var(--muted); font-size: 12px; }
+  /* little brick previews of each format */
+  .kp { position: relative; flex: none; width: 44px; height: 26px; border-radius: 5px; border: 2px solid #4a1f14; overflow: hidden;
+    background: linear-gradient(#e8734f, #d35a3a); box-shadow: inset 0 3px 0 rgba(255,255,255,.2); }
+  .kp::before, .kp::after { content: ""; position: absolute; }
+  .kp-plain::before { inset: 5px 6px; background: repeating-linear-gradient(transparent 0 4px, rgba(255,246,234,.85) 4px 5.5px); }
+  .kp-heading::before { left: 6px; right: 12px; top: 4px; height: 4px; border-radius: 2px; background: #fff6ea; }
+  .kp-heading::after { left: 6px; right: 6px; top: 11px; bottom: 3px; background: repeating-linear-gradient(transparent 0 3px, rgba(255,246,234,.7) 3px 4.5px); }
+  .kp-cols::before { left: 50%; top: 3px; bottom: 3px; width: 2px; margin-left: -1px; background: rgba(255,246,234,.85); }
+  .kp-cols::after { left: 5px; right: 5px; top: 5px; bottom: 4px;
+    background: repeating-linear-gradient(transparent 0 3px, rgba(255,246,234,.6) 3px 4.5px) 0 0 / 38% 100% no-repeat,
+                repeating-linear-gradient(transparent 0 3px, rgba(255,246,234,.6) 3px 4.5px) 100% 0 / 38% 100% no-repeat; }
+  .kp-rows::before { left: 4px; right: 4px; top: 6.5px; height: 2px; background: rgba(255,246,234,.85); box-shadow: 0 7px 0 rgba(255,246,234,.85); }
+  .kp-graph::before { left: 6px; top: 4px; width: 30px; height: 18px;
+    background: linear-gradient(#fff6ea, #fff6ea) 0 0 / 20px 3px no-repeat, linear-gradient(#fff6ea, #fff6ea) 0 7px / 30px 3px no-repeat,
+                linear-gradient(#fff6ea, #fff6ea) 0 14px / 12px 3px no-repeat; }
+  /* the same preview at half size on the + Brick button (negative margins give back the space the scale-down frees) */
+  #addBrick .kp { display: inline-block; vertical-align: middle; transform: scale(.5); transform-origin: 0 50%; margin: -7.5px -18px -7.5px 6px; }
+  #addBrick .caret { font-size: 10px; margin-left: 5px; opacity: .6; }
+
+  /* ---------- arrange in patterns ---------- */
+  .pats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 6px; }
+  .pats button, .seg button { border: 2px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 12px; cursor: pointer;
+    font-size: 13px; padding: 10px 4px 8px; }
+  .pats button.on, .seg button.on { border-color: var(--brick); background: var(--hover); font-weight: 600; }
+  .pat { position: relative; display: block; width: 72px; height: 40px; margin: 0 auto 6px; }
+  .pat i { position: absolute; width: 19px; height: 11px; border-radius: 3px; border: 1.5px solid #4a1f14; background: #e8734f; }
+  /* snug bricks: smaller drop shadow so neighbours don't look stacked on top of each other */
+  body.snug { --shx: 3px; --shy: 4px; --tk: .34; }   /* snug bricks barely tilt, so their edges line up */
+  /* straight rows: the ↓ bubble sits under the brick's middle, so the date moves a little lower */
+  body.straight .date { --date-gap: 38px; }
+  @media (pointer: coarse) { body.straight .date { --date-gap: 50px; } }
+  .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 6px; }
+  .seg button { padding: 9px 4px; }
+  .seg.two { grid-template-columns: repeat(2, 1fr); }
+  .pat.flip { transform: scaleX(-1); }
+  .pat { transition: transform .2s; }
+
+  /* ---------- passcode pad + privacy cover ---------- */
+  #pin, #cover { position: fixed; inset: 0; z-index: 60; background: var(--bg); display: none;
+    flex-direction: column; align-items: center; justify-content: center; padding: 24px; }
+  #pin.open { display: flex; }
+  body.covered #cover { display: flex; }
+  #cover img, #pin img { width: 72px; height: 72px; border-radius: 16px; }
+  #pinTitle { font-family: var(--hand); font-size: 28px; margin-top: 14px; }
+  #pinSub { color: var(--muted); font-size: 14px; margin-top: 4px; min-height: 20px; text-align: center; }
+  .pin-dots { display: flex; gap: 16px; margin: 22px 0 26px; }
+  .pin-dots i { width: 16px; height: 16px; border-radius: 50%; border: 3px solid var(--rim); }
+  .pin-dots i.on { background: var(--brick); }
+  .shake { animation: shake .35s; }
+  @keyframes shake { 20%, 60% { transform: translateX(-8px); } 40%, 80% { transform: translateX(8px); } }
+  .pin-pad { display: grid; grid-template-columns: repeat(3, 72px); gap: 14px; }
+  .pin-pad button { width: 72px; height: 72px; border-radius: 50%; border: 3px solid var(--rim); background: var(--panel);
+    font: 600 26px system-ui, sans-serif; color: var(--ink); cursor: pointer; box-shadow: 2px 3px 0 var(--rim);
+    touch-action: manipulation; }
+  .pin-pad button:active { background: #fde4d8; transform: translate(1px, 1px); box-shadow: 1px 2px 0 var(--rim); }
+  .pin-pad button.plain { border-color: transparent; box-shadow: none; font-size: 15px; background: none; }
+  .pin-pad button.plain:empty { visibility: hidden; }
+  .pin-links { display: flex; gap: 24px; margin-top: 22px; }
+  .pin-links button { border: 0; background: none; color: var(--muted); font-size: 14px; cursor: pointer; padding: 6px; }
+
+  /* ---------- phones and tablets: finger-sized targets ---------- */
+  button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  @media (pointer: coarse) {
+    .handle, .trash, .paint, .fontb, .mic-b { width: 44px; height: 44px; font-size: 22px; border-width: 3px; }
+    .trash, .paint, .mic-b { font-size: 18px; }
+    .fontb { --fo: 52px; font-size: 17px; }
+    .date { --date-gap: 30px; font-size: 13px; }
+    #toolbar button { min-width: 42px; min-height: 42px; font-size: 16px; }
+    #history button { width: 44px; height: 44px; font-size: 21px; }
+    #hint { font-size: 14px; padding: 8px 8px 8px 16px; }
+    #hintClose { width: 30px; height: 30px; font-size: 14px; }
+  }
+  /* Small phones: the logo makes room for + Brick's format preview, so undo / redo stay on the same line. */
+  @media (max-width: 420px) { #toolbar .logo { display: none; } }
+  /* Small phones: pinch does the zooming, so the zoom buttons make room for the menu. */
+  @media (pointer: coarse) and (max-width: 480px) { #zoomOut, #zoomIn, #zoomLabel { display: none; } }
+  /* Narrow screens: let the hint wrap onto two lines instead of getting cut off. */
+  @media (max-width: 600px) {
+    #hint { left: 16px; right: 16px; transform: none; max-width: none; border-radius: 16px; line-height: 1.35; }
+    #hintText { white-space: normal; flex: 1; text-align: center; }
+  }
+</style>
+</head>
+<body class="booting">
+<div id="viewport"><canvas id="dots"></canvas><div id="world"><div id="bricks"></div><div id="overlay"></div></div></div>
+
+<div id="topbar">
+  <div id="toolbar">
+    <span class="logo">🧱 <span class="name">Brickwall</span></span>
+    <button id="addBrick" title="Lay a new brick: pick a format" aria-haspopup="menu">+ Brick<span class="kp" hidden></span><span class="next" hidden></span><span class="caret">▼</span></button>
+    <button id="zoomOut" title="Zoom out">−</button>
+    <span id="zoomLabel">100%</span>
+    <button id="zoomIn" title="Zoom in">+</button>
+    <button id="fit" title="Show all bricks">Fit</button>
+    <button id="menuBtn" title="More" aria-haspopup="menu">⋯</button>
+  </div>
+  <div id="history">
+    <button id="undoBtn" title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
+    <button id="redoBtn" title="Redo (Ctrl+Shift+C)" aria-label="Redo">↷</button>
+  </div>
+</div>
+<div id="kindMenu" role="menu">
+  <div class="label-sm">Original</div>
+  <button data-kind="plain"><span class="kp kp-plain"></span><span><b>Original</b><small>Just write</small></span></button>
+  <div class="label-sm">Themed</div>
+  <button data-kind="heading"><span class="kp kp-heading"></span><span><b>Heading &amp; paragraph</b><small>A title with writing under it</small></span></button>
+  <button data-kind="cols"><span class="kp kp-cols"></span><span><b>Columns</b><small>Two side by side</small></span></button>
+  <button data-kind="rows"><span class="kp kp-rows"></span><span><b>Rows</b><small>Three stacked boxes</small></span></button>
+  <button data-kind="graph"><span class="kp kp-graph"></span><span><b>Graph</b><small>Bars from numbers, like Mon 4</small></span></button>
+</div>
+<div id="menu" role="menu">
+  <button data-m="colors">🎨 Brick colors</button>
+  <button data-m="arrange" id="arrangeItem">🧩 Arrange in patterns</button>
+  <button data-m="spacing" id="spacingItem">↔️ Spread bricks out</button>
+  <button data-m="theme" id="themeItem">🌙 Switch to Night</button>
+  <hr>
+  <button data-m="backup">💾 Save a backup</button>
+  <button data-m="restore">📂 Restore a backup</button>
+  <hr>
+  <button data-m="lock">🔒 <span id="lockLabel">Set a passcode</span></button>
+  <hr>
+  <button data-m="news">✨ What's new &amp; update history</button>
+  <button data-m="guide">❔ How Brickwall works</button>
+  <button data-m="tips" id="tipsItem">💡 Show typing tips</button>
+  <hr>
+  <button data-m="help">🛟 Help &amp; support</button>
+  <button data-m="privacy">🛡️ Privacy policy</button>
+  <button data-m="terms">📜 Terms &amp; licenses</button>
+  <div class="note"><span id="versionNote"></span><br>Your bricks stay on this device and are never sent anywhere.</div>
+</div>
+<input type="file" id="restoreInput" accept=".json,application/json" hidden>
+
+<div id="empty"></div>
+<div id="hint"><span id="hintText"></span><button id="hintClose" title="Hide tips" aria-label="Hide tips">✕</button></div>
+<div id="toast" role="status"><span></span><button></button></div>
+<div id="sheet"><div class="card" role="dialog" aria-modal="true"></div></div>
+
+<div id="pin">
+  <img src="brickwall-icon.png" alt="">
+  <div class="motto-sm">Brick by Brick.</div>
+  <div id="pinTitle"></div>
+  <div id="pinSub"></div>
+  <div class="pin-dots"><i></i><i></i><i></i><i></i></div>
+  <div class="pin-pad">
+    <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button>
+    <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button>
+    <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button>
+    <button data-k="bio" class="plain" id="pinBio"></button><button data-k="0">0</button><button data-k="del" class="plain" aria-label="Delete">⌫</button>
+  </div>
+  <div class="pin-links"><button data-k="link" id="pinLink"></button><button data-k="cancel" id="pinCancel">Cancel</button></div>
+</div>
+<div id="cover"><img src="brickwall-icon.png" alt=""><div class="motto-sm">Brick by Brick.</div></div>
+
+<script>
+const APP_VERSION = '1.2.5', MOTTO = 'Brick by Brick.';
+/* Release notes: every update goes here, newest first, and all of them show under ⋯ → What's new & update history.
+   A release marked big: true is also announced once, the first time each person opens the app after updating
+   (along with any small updates they haven't seen since). */
+const RELEASES = [
+  { v: '1.2.5', date: 'Dec 14, 2026', big: false, items: [
+    ['🧈', '<b>Smoother scrolling:</b> the wall no longer stutters when you start a swipe or pause mid-swipe, the background dots slide instead of being redrawn, and saving waits until the wall stops gliding.'],
+  ] },
+  { v: '1.2.4', date: 'Dec 14, 2026', big: false, items: [
+    ['🔁', 'In <b>Arrange in patterns</b>, <b>Oldest first</b> and <b>Newest first</b> have swapped what they do.'],
+  ] },
+  { v: '1.2.3', date: 'Dec 14, 2026', big: false, items: [
+    ['↶', '<b>Undo while writing</b> takes back the last word you typed, one word per tap, and never removes the brick you’re writing in. Redo brings the words back.'],
+    ['↙️', '<b>Diagonal</b> can lean either way: pick <b>↖ Left</b> or <b>↗ Right</b> when you arrange.'],
+    ['⚡', 'Smoother: arranging, undo, redo and spreading bricks out just slide the bricks instead of redrawing them all, so big walls stay quick.'],
+  ] },
+  { v: '1.2.2', date: 'Dec 14, 2026', big: false, items: [
+    ['🧱', '<b>Rows of 3</b> and <b>Columns of 3</b> keep the real brick-wall look now: every other row shifts half a brick, like mortar joints.'],
+    ['🧩', '<b>Brick wall</b> builds one big wall at least 5 bricks wide.'],
+    ['↘️', '<b>Diagonal</b> squeezes the staircases of 3 together into one solid slanted wall, no gaps.'],
+  ] },
+  { v: '1.2.1', date: 'Dec 14, 2026', big: true, items: [
+    ['🧱', '<b>Bricks sit together</b> now, snug like a real wall, instead of spread apart. Prefer the gaps? ⋯ → <b>Spread bricks out</b>.'],
+    ['🧩', '<b>New patterns:</b> <b>Rows of 3</b> (a wall 3 bricks wide) and <b>Columns of 3</b> (bricks stacked 3 high), every brick touching, plus a classic <b>Brick wall</b>. Diagonal is still there.'],
+    ['↶', 'Undo glides the bricks back to where they were.'],
+  ] },
+  { v: '1.2.0', date: 'Nov 22, 2026', big: true, items: [
+    ['🧱', '<b>Brick formats:</b> tap <b>+ Brick</b> to pick Original, or a themed brick: Heading &amp; paragraph, Columns, Rows or a bar Graph.'],
+    ['Aa', '<b>A font for every brick:</b> tap a brick, then its <b>Aa</b> bubble just above 🎨. New bricks start in the last font you picked.'],
+    ['🧩', '<b>Patterns:</b> once you have 27 bricks, arrange them all in groups of 3 (horizontal, vertical or diagonal), oldest first, newest first or shuffled. In the ⋯ menu.'],
+    ['↔️', '<b>Edge scrolling:</b> carry a brick to the edge of the screen and the wall slides along with you.'],
+    ['👆', '<b>One tap to finish:</b> tap anywhere off the brick when you\'re done writing and its bubbles go away too.'],
+  ] },
+  { v: '1.1.6', date: 'Nov 17, 2026', big: false, items: [
+    ['🎙️', '<b>Dictation moved onto the brick:</b> tap a brick and its 🎙️ bubble appears in the bottom-left corner. Tap it to speak into that brick.'],
+    ['↙️', '"Got it" on update cards sits on the left, with a ✕ in the top corner.'],
+  ] },
+  { v: '1.1.5', date: 'Nov 17, 2026', big: true, items: [
+    ['🎙️', '<b>Dictation:</b> tap a brick, then its 🎙️ bubble, and speak.'],
+    ['↶', '<b>Undo and redo cover everything</b> now: bricks, colors, fonts, Day / Night and tips, not just bricks.'],
+    ['#️⃣', '<b>Exact color codes:</b> type a code like #3D8BD9 into the color spectrum.'],
+    ['🔍', '<b>One-finger zoom:</b> tap once, then press and drag up to zoom in, or down to zoom out.'],
+    ['📱', '<b>Sideways typing:</b> with your phone turned sideways, the top bar hides while you write.'],
+    ['✍️', 'The <b>text cursor stays on the brick</b> when you turn your phone.'],
+    ['🖌️', 'New bricks start in the <b>last color you picked</b>, from a brick or from the wall colors. The dot on <b>+ Brick</b> shows which.'],
+    ['📜', '<b>Update history:</b> every update and what it did, in the ⋯ menu.'],
+    ['🧱', '<b>Brick by Brick.</b>'],
+  ] },
+  { v: '1.1.4', date: 'Nov 17, 2026', big: false, items: [
+    ['🕘', '<b>Recently used colors</b> at the top of the color pickers.'],
+    ['🖌️', 'New bricks start in the <b>last color you picked</b>.'],
+    ['🌈', 'A new <b>color spectrum</b>: drag to preview, then tap "Use this color".'],
+    ['⚡', 'Smoother panning, zooming and tapping.'],
+  ] },
+  { v: '1.1.3', date: 'Nov 17, 2026', big: true, items: [
+    ['🧱', '<b>Bigger bricks:</b> each one now holds 320 characters.'],
+    ['✋', '<b>Press and hold</b> a brick to pick it up and move it. A quick swipe just moves the wall.'],
+    ['👆', '<b>Triple-tap</b> any empty spot to lay a new brick right there.'],
+    ['🗺️', '<b>Map-style zoom:</b> pinch, double-tap to zoom in, two-finger tap to zoom out, double-tap-and-drag, and flick to glide.'],
+    ['↶', '<b>Undo and redo</b> buttons up top (Ctrl+Z and Ctrl+Shift+C on a keyboard).'],
+    ['🎨', '<b>Brick colors:</b> pick up to 3 for your wall, or tap 🎨 on a brick to color just that one.'],
+    ['🔤', '<b>Fonts</b> and <b>Day / Night</b> backgrounds, in the ⋯ menu.'],
+    ['➖', '<b>Lists:</b> start a line with - / or ~ and pressing Enter carries it to the next line.'],
+  ] },
+];
+// Versions from before release notes were kept.
+const EARLIER = [
+  { title: 'Privacy & safety', items: [
+    ['🔒', '<b>Passcode lock</b>, with Face ID or Touch ID in the iPhone app, and the wall hidden in the app switcher.'],
+    ['💾', '<b>Save and restore backups</b> of your wall.'],
+    ['❔', 'A <b>welcome guide</b>, typing tips, and the help, privacy and terms pages.'],
+    ['✒️', 'The <b>handwriting font</b> built into the app, so it works offline.'],
+  ] },
+  { title: 'iPhone support · Oct 16, 2026', items: [
+    ['📱', '<b>Pinch to zoom</b>, double-tap, finger-sized buttons and a <b>home-screen icon</b>.'],
+  ] },
+  { title: 'First version · Oct 2026', items: [
+    ['🧱', 'Short thoughts as <b>cartoon bricks</b> on a whiteboard you can drag around and zoom.'],
+    ['➕', 'Lay the next brick in any direction with the <b>+</b> bubbles, half-offset like a real wall.'],
+    ['📍', 'Everything saved <b>only on your device</b>.'],
+  ] },
+];
+const cmpVer = (a, b) => { const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) { const d = (pa[i] || 0) - (pb[i] || 0); if (d) return d; } return 0; };
+
+const KEY = 'brickwall.v2', OLD_KEY = 'brickwall.v1', LOCK_KEY = 'brickwall.lock', MAX = 320;
+const LOCK_AFTER = 60 * 1000;   // ask for the passcode again after this long away
+const BW = 260, BH = 120;
+// Space between bricks: "together" (snug, like a real wall; the default) or "spread" (the original wide gaps).
+let GAP = 4, HW = (BW + GAP) / 2, RH = BH + GAP;
+const ZMIN = 0.1, ZMAX = 4, clampZ = z => Math.min(ZMAX, Math.max(ZMIN, z));
+/* Two grids, x in half-brick steps either way:
+   "bond" is the running-bond wall (every other row shifted half a brick, so x + y is always even);
+   "straight" lines bricks up in plain rows and columns (x always even), for the Rows / Columns of 3 patterns. */
+const DIRS_BOND = { r: [2, 0], l: [-2, 0], ur: [1, -1], ul: [-1, -1], dr: [1, 1], dl: [-1, 1] };
+const DIRS_STRAIGHT = { r: [2, 0], l: [-2, 0], u: [0, -1], d: [0, 1] };
+const isStraight = () => state.settings.grid === 'straight';
+const dirsNow = () => isStraight() ? DIRS_STRAIGHT : DIRS_BOND;
+const ARROWS = { r: '→', l: '←', ur: '↗', ul: '↖', dr: '↘', dl: '↙', u: '↑', d: '↓' };
+// Keep the "next brick" direction valid for the grid in use (diagonals become up/down and back).
+const fixDir = () => { if (!dirsNow()[state.dir]) state.dir = { ur: 'u', ul: 'u', dr: 'd', dl: 'd', u: 'ur', d: 'dr' }[state.dir] || 'r'; };
+function applyGrid() {
+  GAP = state.settings.spacing === 'spread' ? 12 : 4;
+  HW = (BW + GAP) / 2; RH = BH + GAP;
+  document.body.classList.toggle('snug', GAP < 12);
+  document.body.classList.toggle('straight', isStraight());
+  fixDir();
+}
+const COLORS = [['#e8734f','#d35a3a'], ['#e06a4a','#c24f33'], ['#ee7d55','#d8613f'], ['#d9664a','#bb4a31'], ['#f08a5d','#d96a45']];
+const SWATCHES = ['#e8734f', '#c9483b', '#f08a3c', '#e8b923', '#7cb342', '#3f9e5a', '#2fa59a', '#3d8bd9',
+  '#4a5fc9', '#8a55c9', '#d85a9c', '#f2a7b8', '#8d5a3b', '#7b8494', '#3a3f47', '#f4efe6'];
+// All fonts are either bundled (Patrick Hand) or already on the device, so nothing is downloaded.
+const FONTS = {
+  hand:    { name: 'Handwritten', css: '"Patrick Hand", "Comic Sans MS", cursive' },
+  marker:  { name: 'Marker',      css: '"Chalkboard SE", "Comic Sans MS", "Comic Neue", cursive' },
+  clean:   { name: 'Clean',       css: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif' },
+  rounded: { name: 'Rounded',     css: 'ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", "Varela Round", system-ui, sans-serif' },
+  serif:   { name: 'Classic',     css: 'Georgia, "Times New Roman", serif' },
+  mono:    { name: 'Typewriter',  css: '"Courier New", ui-monospace, Menlo, monospace' },
+};
+// Brick formats from the + Brick dropdown. Themed formats with boxes keep each box's text in b.parts.
+const KINDS = {
+  plain:   { name: 'Original' },
+  heading: { name: 'Heading & paragraph', boxes: 2, ph: ['Heading', 'Write a paragraph…'], oneLine: [true, false] },
+  cols:    { name: 'Columns', boxes: 2, ph: ['Left…', 'Right…'], oneLine: [false, false] },
+  rows:    { name: 'Rows', boxes: 3, ph: ['First…', 'Second…', 'Third…'], oneLine: [true, true, true] },
+  graph:   { name: 'Graph', ph: ['Title\nMon 3\nTue 5\nWed 2'] },
+};
+const kindOf = b => (b.kind && KINDS[b.kind]) ? b.kind : 'plain';
+const partsOf = (b, n) => Array.from({ length: n }, (_, i) => Array.isArray(b.parts) ? String(b.parts[i] || '') : i ? '' : b.text);
+// Patterns for arranging the whole wall in groups of 3. Cells and strides are in grid steps (x in half bricks),
+// all even so every brick stays on the running-bond grid.
+// slot(i) gives the i-th brick's spot; every brick touches its neighbours. icon = mini-brick [left, top] spots for the picker.
+const ARRANGE_MIN = 27;
+const PATTERNS = {
+// All of them keep the real brick-wall look: every other row is shifted half a brick (the running bond).
+  rows: { name: 'Rows of 3', grid: 'bond', slot: i => { const r = Math.floor(i / 3); return [(i % 3) * 2 + (r % 2), r]; },
+    icon: [[2, 9], [21, 9], [40, 9], [11, 20], [30, 20], [49, 20]] },
+  cols: { name: 'Columns of 3', grid: 'bond', slot: i => { const r = i % 3; return [Math.floor(i / 3) * 2 + (r % 2), r]; },
+    icon: [[12, 3], [31, 3], [21, 14], [40, 14], [12, 25], [31, 25]] },
+  wall: { name: 'Brick wall', grid: 'bond', wide: true,
+    slot: (i, w) => { const r = Math.floor(i / w); return [(i % w) * 2 + (r % 2), r]; },
+    icon: [[2, 3], [21, 3], [40, 3], [11, 14], [30, 14], [49, 14], [2, 25], [21, 25], [40, 25]] },
+  // Staircases of 3 packed side by side (w per band); each band of 3 rows carries on the slant below the last one.
+  diag: { name: 'Diagonal', grid: 'bond', wide: 'diag',
+    slot: (i, w) => { const g = Math.floor(i / 3), j = i % 3, band = Math.floor(g / w);
+      return [(g % w) * 2 + j + band * 3, band * 3 + j]; },
+    icon: [[2, 3], [12, 14], [22, 25], [21, 3], [31, 14], [41, 25], [40, 3], [50, 14]] },
+};
+const $ = s => document.querySelector(s);
+const viewport = $('#viewport'), world = $('#world'), bricksLayer = $('#bricks'), overlay = $('#overlay');
+const touchMQ = matchMedia('(pointer: coarse)'), isTouch = () => touchMQ.matches, vv = window.visualViewport;
+const uid = () => Math.random().toString(36).slice(2, 10);
+const hash = s => [...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
+let state = { bricks: [], view: { x: 0, y: 0, z: 1 }, dir: 'r', settings: {} };
+let ready = false, lock = null;
+let selected = null, editing = null, prevView = null, justMade = null, roomFull = false;
+
+/* ---------- storage ----------
+   Inside the iPhone app (Capacitor): the app's private Preferences store, which iOS never clears to free space.
+   In a browser: IndexedDB (and the browser is asked to keep it permanently), with a localStorage copy as fallback. */
+const store = (() => {
+  const cap = window.Capacitor, native = cap && cap.isNativePlatform && cap.isNativePlatform() && cap.Plugins && cap.Plugins.Preferences;
+  if (native) return {
+    get: async k => (await native.get({ key: k })).value,
+    set: (k, v) => native.set({ key: k, value: v }),
+    del: k => native.remove({ key: k }),
+  };
+  const ls = {
+    get: k => { try { return localStorage.getItem(k); } catch { return null; } },
+    set: (k, v) => { try { localStorage.setItem(k, v); } catch {} },
+    del: k => { try { localStorage.removeItem(k); } catch {} },
+  };
+  let dbp = null;
+  const db = () => dbp || (dbp = new Promise((res, rej) => {
+    const r = indexedDB.open('brickwall', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  }));
+  const tx = async (mode, fn) => {
+    const d = await db();
+    return new Promise((res, rej) => {
+      const t = d.transaction('kv', mode), req = fn(t.objectStore('kv'));
+      t.oncomplete = () => res(req.result);
+      t.onerror = () => rej(t.error);
+    });
+  };
+  try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch {}
+  return {
+    get: async k => { try { const v = await tx('readonly', s => s.get(k)); if (v != null) return v; } catch {} return ls.get(k); },
+    set: async (k, v) => { ls.set(k, v); try { await tx('readwrite', s => s.put(v, k)); } catch {} },
+    del: async k => { ls.del(k); try { await tx('readwrite', s => s.delete(k)); } catch {} },
+  };
+})();
+
+async function load() {
+  try {
+    const s = await store.get(KEY);
+    if (s) return JSON.parse(s);
+    const old = JSON.parse(await store.get(OLD_KEY));   // bring over bricks from the first version
+    if (!old) return null;
+    const bricks = [];
+    old.walls.forEach((w, k) => w.bricks.forEach((b, i) => {
+      const r = Math.floor(i / 5);
+      bricks.push({ id: b.id, text: b.text, t: b.t, x: k * 12 + (i % 5) * 2 + (r % 2), y: -r });
+    }));
+    return { bricks, view: { x: 0, y: 0, z: 1 }, dir: 'r', needsFit: true };
+  } catch { return null; }
+}
+// Writes are batched: panning and typing call save() constantly.
+let saveTimer = 0;
+// Saving waits until the wall has stopped gliding, so writing to storage never makes a swipe or fling hiccup.
+function save() {
+  if (!ready) return;
+  clearTimeout(saveTimer);
+  const later = () => { saveTimer = (drag || performance.now() - lastViewAt < 300) ? setTimeout(later, 300) : (flush(), 0); };
+  saveTimer = setTimeout(later, 250);
+}
+function flush() { clearTimeout(saveTimer); if (ready) return store.set(KEY, JSON.stringify(state)); }
+addEventListener('pagehide', flush);
+
+/* ---------- undo / redo ----------
+   Every finished change to the bricks (lay, write, move, color, remove, restore) is one step.
+   History lives in memory only, for this visit. */
+let undoStack = [], redoStack = [], committed = '';
+// Everything you change counts: the bricks plus these settings. (Moving around the wall and zooming don't.)
+const UNDO_KEYS = ['palette', 'font', 'theme', 'lastColor', 'lastFont', 'lastKind', 'hideHint', 'grid', 'spacing'];
+const snapshot = () => JSON.stringify({ b: state.bricks, s: Object.fromEntries(UNDO_KEYS.map(k => [k, state.settings[k] ?? null])) });
+function commit() {
+  const cur = snapshot();
+  if (cur === committed) return;
+  undoStack.push(committed);
+  if (undoStack.length > 150) undoStack.shift();
+  committed = cur; redoStack = [];
+  updateHistory();
+}
+function resetHistory() { undoStack = []; redoStack = []; committed = snapshot(); updateHistory(); }
+function travel(from, to, what) {
+  if (editing) { finishEdit(false); prevView = null; }   // a brick being written counts as finished first
+  if (!from.length) return;
+  to.push(committed);
+  committed = from.pop();
+  const snap = JSON.parse(committed), before = wherePlaced();
+  state.bricks = snap.b;
+  for (const k of UNDO_KEYS) { if (snap.s[k] == null) delete state.settings[k]; else state.settings[k] = snap.s[k]; }
+  selected = null; save();
+  applyLook(); updateMenu(); render();                   // only bricks whose look changed are rebuilt
+  slideFrom(before);                                    // bricks glide back instead of jumping
+  toast(what);
+}
+/* While a brick is being written, undo and redo only step through what was typed in it, one word at a time.
+   They never take back the brick itself, so a new brick stays put even when everything typed is undone. */
+let typingHist = { id: null, undo: [], redo: [], grp: null, t: 0 };
+function typingStep(before, oldVal, newVal, box) {
+  const h = typingHist, now = Date.now();
+  let p = 0;                                             // where the change happened
+  while (p < oldVal.length && p < newVal.length && oldVal[p] === newVal[p]) p++;
+  // After undoing, the cursor sits where the undone typing began (or at the end of text brought back).
+  before.caret = newVal.length < oldVal.length ? p + (oldVal.length - newVal.length) : p;
+  const added = newVal.length > oldVal.length ? newVal.slice(p, p + newVal.length - oldVal.length) : '';
+  const kind = newVal.length < oldVal.length ? 'del' : /^\s+$/.test(added) ? 'space' : added.length > 1 && /\s/.test(added.trim()) ? 'paste' : 'word';
+  // A new step starts with each new word (its trailing space stays with it), when switching between typing and
+  // deleting, in a different box, after a pasted chunk, or after a pause.
+  const fresh = box !== h.box || now - h.t > 1500 || kind === 'paste' || h.grp === 'paste' ||
+    (kind === 'del' ? h.grp !== 'del' : kind === 'space' ? (h.grp === 'del' || !h.grp) : h.grp !== 'word');
+  if (fresh) { h.undo.push(before); if (h.undo.length > 300) h.undo.shift(); }
+  h.redo = [];
+  h.grp = kind; h.box = box; h.t = now;
+}
+function typingTravel(from, to) {
+  const h = typingHist;
+  if (!from.length || !h.restore) { toast(from === h.undo ? 'Nothing typed to undo' : 'Nothing to redo'); return; }
+  const box = from[from.length - 1].box;
+  to.push(h.now(box));
+  h.restore(from.pop());
+  h.grp = null;                                          // the next thing typed starts a fresh step
+}
+const undo = () => editing ? typingTravel(typingHist.undo, typingHist.redo) : travel(undoStack, redoStack, 'Undone');
+const undoWall = () => travel(undoStack, redoStack, 'Undone');   // a toast's Undo always takes back what the toast reported
+const redo = () => editing ? typingTravel(typingHist.redo, typingHist.undo) : travel(redoStack, undoStack, 'Redone');
+function updateHistory() {
+  $('#undoBtn').disabled = editing ? !typingHist.undo.length : !undoStack.length;
+  $('#redoBtn').disabled = editing ? !typingHist.redo.length : !redoStack.length;
+}
+// Tapping undo/redo mid-sentence keeps the keyboard up and the cursor in the brick.
+['#undoBtn', '#redoBtn'].forEach(s => $(s).addEventListener('pointerdown', e => { if (editing) e.preventDefault(); }));
+$('#undoBtn').onclick = undo;
+$('#redoBtn').onclick = redo;
+
+/* ---------- grid helpers ---------- */
+const byId = id => state.bricks.find(b => b.id === id);
+// A brick is 2 half-steps wide, so any brick in the same row less than 2 steps away is in the way.
+const at = (x, y, except) => state.bricks.find(b => b.y === y && Math.abs(b.x - x) < 2 && b.id !== except);
+const center = b => [b.x * HW + BW / 2, b.y * RH + BH / 2];
+function snap(wx, wy) {
+  const y = Math.round((wy - BH / 2) / RH), fx = (wx - BW / 2) / HW;
+  if (isStraight()) return [2 * Math.round(fx / 2), y];
+  let x = Math.round(fx);
+  if ((x + y) % 2) x += fx > x ? 1 : -1;
+  return [x, y];
+}
+function nearestFree(x, y, except) {
+  const seen = new Set(), queue = [[x, y]];
+  while (queue.length) {
+    const [cx, cy] = queue.shift(), k = cx + ',' + cy;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    if (!at(cx, cy, except)) return [cx, cy];
+    for (const [dx, dy] of Object.values(dirsNow())) queue.push([cx + dx, cy + dy]);
+  }
+}
+
+/* ---------- colors ---------- */
+const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const rgbHex = a => '#' + a.map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
+const shade = (h, k) => rgbHex(hexRgb(h).map(v => k < 0 ? v * (1 + k) : v + (255 - v) * k));
+const isLight = h => { const [r, g, b] = hexRgb(h); return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.66; };
+// A brick's own color wins; otherwise it gets one of the wall's (up to 3) colors; otherwise the classic brick reds.
+function brickPaint(b, h) {
+  const pal = state.settings.palette;
+  const base = b.color || (pal && pal.length ? pal[h % pal.length] : null);
+  if (!base) { const [c1, c2] = COLORS[h % COLORS.length]; return { c1, c2, outline: '#4a1f14', fg: '#fff6ea', ts: 'rgba(0,0,0,.28)' }; }
+  const c1 = b.color ? base : shade(base, ((h % 5) - 2) * 0.035);   // slight variation between bricks, like real ones
+  const light = isLight(c1);
+  return { c1, c2: shade(c1, -0.14), outline: shade(base, -0.62), fg: light ? '#2b2118' : '#fffaf2', ts: light ? 'rgba(255,255,255,.35)' : 'rgba(0,0,0,.28)' };
+}
+
+/* ---------- rendering ----------
+   Bricks that haven't changed keep their element, so a tap or a drop only redraws what actually changed. */
+const elCache = new Map();   // brick id -> { el, sig }
+function refreshAll() { elCache.forEach(c => c.sig = ''); fitCache.clear(); render(); }
+function render() {
+  // Where a brick sits is not part of its look: moving one (arranging, undo, spacing) just slides it, no rebuild.
+  const look = (state.settings.palette || []).join() + '|' + (state.settings.font || '');
+  const seen = new Set();
+  for (const b of state.bricks) {
+    const content = b.kind || '', parts = b.parts ? JSON.stringify(b.parts) : b.text;
+    const sig = [parts, content, b.font || '', b.color || '', look, b.id === editing, b.id === justMade].join('\u0001');
+    let c = elCache.get(b.id);
+    const left = b.x * HW + 'px', top = b.y * RH + 'px';
+    if (!c || c.sig !== sig || b.id === editing) {
+      const el = brickEl(b);
+      if (c) c.el.replaceWith(el); else bricksLayer.appendChild(el);
+      const tas = [...el.querySelectorAll('textarea')];
+      fitText(el, tas.length ? tas : el, tas.length ? null : [look, content, b.font || '', parts].join('|'));
+      c = { el, sig, left, top };
+      elCache.set(b.id, c);
+    } else if (c.left !== left || c.top !== top) {
+      c.el.style.left = c.left = left;
+      c.el.style.top = c.top = top;
+    }
+    c.el.classList.toggle('selected', b.id === selected);
+    seen.add(b.id);
+  }
+  for (const [id, c] of elCache) if (!seen.has(id)) { c.el.remove(); elCache.delete(id); }
+  renderOverlay();
+  $('#empty').classList.toggle('show', !state.bricks.length);
+  const emptyHtml = `<div><div class="motto">${MOTTO}</div>${isTouch() ? 'Triple-tap' : 'Triple-click'} anywhere to lay your first brick 🧱</div>`;
+  if ($('#empty').innerHTML !== emptyHtml) $('#empty').innerHTML = emptyHtml;
+  $('#hint').classList.toggle('show', !!editing && !state.settings.hideHint);
+  document.body.classList.toggle('typing', !!editing);
+  if (editing) updateHint(); else stopDictation();
+  placeHint();
+  updateHistory();
+  // The dot on + Brick shows the color the next brick will start in.
+  const dot = $('#addBrick .next');
+  dot.hidden = !state.settings.lastColor;
+  if (state.settings.lastColor) dot.style.background = state.settings.lastColor;
+  // ...and a mini preview of its format, when it isn't an Original brick.
+  const kp = $('#addBrick .kp'), kind = state.settings.lastKind;
+  kp.hidden = !KINDS[kind] || kind === 'plain';
+  if (!kp.hidden) kp.className = 'kp kp-' + kind;
+}
+
+function brickEl(b) {
+  const el = document.createElement('div'), h = hash(b.id), p = brickPaint(b, h);
+  el.className = 'brick' + (b.id === selected ? ' selected' : '') + (b.id === editing ? ' editing' : '') + (b.id === justMade ? ' pop' : '');
+  el.dataset.id = b.id;
+  el.style.left = b.x * HW + 'px';
+  el.style.top = b.y * RH + 'px';
+  el.style.setProperty('--c1', p.c1);
+  el.style.setProperty('--c2', p.c2);
+  el.style.setProperty('--outline', p.outline);
+  el.style.setProperty('--fg', p.fg);
+  el.style.setProperty('--tshadow', p.ts);
+  // Snug bricks barely tilt, so their edges line up instead of overlapping.
+  el.style.setProperty('--tilt', ((h % 7) - 3) * 0.35 + 'deg');   // body.snug scales this down in CSS
+  const kind = kindOf(b), k = KINDS[kind];
+  el.classList.add('k-' + kind);
+  if (FONTS[b.font]) el.style.fontFamily = FONTS[b.font].css;   // this brick's own font
+  if (b.id === editing) {
+    buildEditor(el, b, kind);
+  } else if (k.boxes) {
+    const wrap = document.createElement('div');
+    wrap.className = 'fields';
+    for (const p of partsOf(b, k.boxes)) { const d = document.createElement('div'); d.textContent = p; wrap.append(d); }
+    el.append(wrap);
+  } else {
+    const g = kind === 'graph' && graphView(b.text);
+    if (g) el.append(g); else el.textContent = b.text;
+  }
+  if (b.id !== editing) el.title = fmtDate(b.t);
+  return el;
+}
+
+/* The writing boxes for the brick being written: one for Original and Graph bricks, two or three for themed ones.
+   The 320-character limit counts every box together. */
+function buildEditor(el, b, kind) {
+  const k = KINDS[kind], n = k.boxes || 1;
+  const tas = (n > 1 ? partsOf(b, n) : [b.text]).map((v, i) => {
+    const ta = document.createElement('textarea');
+    ta.maxLength = MAX;
+    ta.value = v;
+    ta.placeholder = (k.ph && k.ph[i]) || 'Unload a thought…';
+    return ta;
+  });
+  if (n > 1) { const wrap = document.createElement('div'); wrap.className = 'fields'; wrap.append(...tas); el.append(wrap); }
+  else el.append(tas[0]);
+  const counter = document.createElement('span');
+  counter.className = 'counter';
+  el.append(counter);
+  const total = () => tas.reduce((s, t) => s + t.value.length, 0);
+  const sync = () => {
+    const used = total(), full = used >= MAX || roomFull;
+    counter.textContent = full ? 'full!' : `${used}/${MAX}`;
+    counter.classList.toggle('full', full);
+  };
+  const last = tas.map(t => t.value);
+  const store = () => { if (n > 1) { b.parts = tas.map(t => t.value); b.text = b.parts.join('\n'); } else b.text = tas[0].value; };
+  // Undo / redo while writing step back one word at a time (see typingStep), and never touch the brick itself.
+  const h = typingHist;
+  h.restore = s => {
+    tas.forEach((t, j) => { t.value = last[j] = s.vals[j] ?? ''; });
+    store(); roomFull = false; fitText(el, tas);
+    const t = tas[s.box] || tas[0];
+    t.focus({ preventScroll: true });
+    const pos = Math.min(s.caret, t.value.length);
+    t.setSelectionRange(pos, pos);
+    sync(); updateHint(); save(); updateHistory();
+  };
+  h.now = i => ({ vals: tas.map(t => t.value), box: i, caret: tas[i].selectionStart });
+  tas.forEach((ta, i) => {
+    ta.addEventListener('input', () => {
+      const before = { vals: [...last], box: i, caret: Math.min(ta.selectionStart, last[i].length) };
+      // Over the limit, or no room left even at the smallest font: undo that keystroke.
+      if (total() > MAX || !fitText(el, tas)) {
+        const pos = Math.max(0, ta.selectionStart - (ta.value.length - last[i].length));
+        ta.value = last[i];
+        ta.setSelectionRange(pos, pos);
+        fitText(el, tas);
+        roomFull = true;
+        return sync();
+      } else if (ta.value.length < last[i].length) roomFull = false;   // stays "full" until something is deleted
+      typingStep(before, last[i], ta.value, i);
+      last[i] = ta.value;
+      store();
+      sync(); updateHint(); save(); updateHistory();
+    });
+    ta.addEventListener('keydown', e => {
+      // Plain Enter is a line break inside the box; Ctrl/Cmd/Shift+Enter lays the next brick.
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey || e.shiftKey)) { e.preventDefault(); if (b.text.trim()) layNext(state.dir); return; }
+      // One-line boxes (a heading, a row): Enter hops to the next box instead.
+      if (e.key === 'Enter' && k.oneLine && k.oneLine[i] && !e.isComposing) { e.preventDefault(); if (tas[i + 1]) tas[i + 1].focus(); return; }
+      if (e.key === 'Enter' && !e.altKey && !e.isComposing) continueList(e, ta);
+      if (e.key === 'Escape') { e.preventDefault(); finishEdit(true); }
+    });
+  });
+  sync();
+}
+
+// A graph brick: one bar per line that ends in a number ("Mon 4", "Sleep: 7.5"); other lines become its title.
+function graphView(text) {
+  const bars = [], titles = [];
+  for (const line of text.split('\n').map(s => s.trim()).filter(Boolean)) {
+    const m = /^(.*?)[\s:=]*(-?\d+(?:[.,]\d+)?)\s*%?$/.exec(line);
+    if (m) bars.push([m[1].replace(/[\s:=-]+$/, ''), parseFloat(m[2].replace(',', '.'))]); else titles.push(line);
+  }
+  if (!bars.length) return null;
+  const top = Math.max(...bars.map(([, v]) => Math.abs(v))) || 1;
+  const g = document.createElement('div');
+  g.className = 'graph';
+  if (titles.length) { const t = document.createElement('div'); t.className = 'gt'; t.textContent = titles.join(' '); g.append(t); }
+  for (const [label, v] of bars) {
+    const l = document.createElement('div'), b = document.createElement('div'), fill = document.createElement('i'), val = document.createElement('div');
+    l.className = 'gl'; l.textContent = label;
+    b.className = 'gb'; fill.style.width = Math.max(3, Math.abs(v) / top * 100) + '%'; b.append(fill);
+    val.className = 'gv'; val.textContent = String(v);
+    g.append(l, b, val);
+  }
+  return g;
+}
+
+// Typing into the text box this way keeps the box's own Ctrl+Z history intact.
+function typeInto(ta, text) {
+  const ok = text ? document.execCommand('insertText', false, text) : document.execCommand('delete');
+  if (!ok) { ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, 'end'); ta.dispatchEvent(new Event('input')); }
+}
+// A line that starts with - / or ~ carries the same mark onto the next line when Enter is pressed.
+// Pressing Enter on a line that has only the mark clears it, which ends the list.
+function continueList(e, ta) {
+  const v = ta.value, s = ta.selectionStart, end = ta.selectionEnd;
+  const lineStart = v.lastIndexOf('\n', s - 1) + 1;
+  const m = /^([-\/~])([ \t]*)/.exec(v.slice(lineStart, s));
+  if (!m) return;
+  e.preventDefault();
+  let lineEnd = v.indexOf('\n', s); if (lineEnd < 0) lineEnd = v.length;
+  if (s === end && v.slice(lineStart, lineEnd).trim() === m[1]) {
+    ta.setSelectionRange(lineStart, lineEnd);
+    return typeInto(ta, '');
+  }
+  const room = MAX - (v.length - (end - s));
+  if (room <= 0) return;
+  typeInto(ta, ('\n' + m[0]).slice(0, room));
+}
+
+const fmtDate = t => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+// Shrink the writing until every line fits inside the brick.
+// Sizes are remembered per text + font, and found by halving the range instead of stepping down 1px at a time.
+const MIN_FONT = 9, MAX_FONT = 17, fitCache = new Map();
+function fitText(el, box, key) {
+  if (key && fitCache.has(key)) { el.style.fontSize = fitCache.get(key) + 'px'; return true; }
+  const boxes = Array.isArray(box) ? box : [box];   // themed bricks have several writing boxes; all of them must fit
+  const fits = s => { el.style.fontSize = s + 'px'; return boxes.every(x => x.scrollHeight <= x.clientHeight + 1); };
+  let size = MAX_FONT;
+  if (!fits(MAX_FONT)) {
+    if (!fits(MIN_FONT)) return false;
+    let lo = MIN_FONT, hi = MAX_FONT - 1;
+    while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); if (fits(mid)) lo = mid; else hi = mid - 1; }
+    size = lo; fits(size);
+  }
+  if (key) { if (fitCache.size > 2000) fitCache.clear(); fitCache.set(key, size); }
+  return true;
+}
+// The bundled handwriting font can arrive after the first draw; re-measure once it's in.
+if (document.fonts) document.fonts.addEventListener('loadingdone', () => { if (ready) refreshAll(); });
+
+function renderOverlay() {
+  overlay.innerHTML = '';
+  const b = byId(editing || selected);
+  if (!b) return;
+  const [cx, cy] = center(b);
+  for (const [dir, [dx, dy]] of Object.entries(dirsNow())) {
+    if (at(b.x + dx, b.y + dy)) continue;
+    const h = document.createElement('button');
+    h.className = 'handle' + (editing && dir === state.dir ? ' current' : '');
+    h.dataset.dir = dir;
+    h.textContent = '+';
+    h.title = `Next brick ${ARROWS[dir]}`;
+    // Sit the handle halfway toward the neighbouring brick, i.e. on this brick's edge.
+    h.style.left = cx + dx * HW / 2 + 'px';
+    h.style.top = cy + dy * RH / 2 + 'px';
+    overlay.appendChild(h);
+  }
+  // Dictation lives on the brick you tapped (bottom-left corner), and only in browsers that can do it.
+  if (SpeechRec) {
+    const m = document.createElement('button');
+    m.className = 'mic-b' + (rec ? ' on' : '');
+    m.textContent = '🎙️';
+    m.title = rec ? 'Stop dictating' : 'Dictate into this brick';
+    m.setAttribute('aria-label', m.title);
+    m.style.left = b.x * HW - 4 + 'px';
+    m.style.top = b.y * RH + BH + 4 + 'px';
+    overlay.appendChild(m);
+  }
+  if (!editing) {
+    const t = document.createElement('button');
+    t.className = 'trash';
+    t.textContent = '🗑';
+    t.title = 'Remove brick';
+    t.style.left = b.x * HW + BW + 4 + 'px';
+    t.style.top = b.y * RH - 4 + 'px';
+    overlay.appendChild(t);
+    const p = document.createElement('button');
+    p.className = 'paint';
+    p.textContent = '🎨';
+    p.title = 'Color this brick';
+    p.style.left = b.x * HW - 4 + 'px';
+    p.style.top = b.y * RH - 4 + 'px';
+    overlay.appendChild(p);
+    // This brick's font, right beside its color (the CSS lifts it just above 🎨).
+    const f = document.createElement('button');
+    f.className = 'fontb';
+    f.textContent = 'Aa';
+    f.title = 'Font for this brick';
+    f.setAttribute('aria-label', f.title);
+    f.style.left = p.style.left;
+    f.style.top = p.style.top;
+    overlay.appendChild(f);
+    // When it was laid, under the brick (hover tooltips don't exist on phones).
+    const d = document.createElement('div');
+    d.className = 'date';
+    d.textContent = fmtDate(b.t);
+    d.style.left = cx + 'px';
+    d.style.top = b.y * RH + BH + 'px';
+    overlay.appendChild(d);
+  }
+}
+
+function updateHint() {
+  const b = byId(editing);
+  const used = b ? (b.parts ? b.parts.join('') : b.text).length : 0;
+  const full = b && (used >= MAX || roomFull), kind = b ? kindOf(b) : 'plain';
+  const how = kind === 'graph' ? 'One bar per line, like <b>Mon 4</b> · ' : KINDS[kind].boxes ? 'Tap a box to write in it · ' : '';
+  $('#hintText').innerHTML = (full ? "<b>Brick's full!</b> · " : '') + how + (isTouch()
+    ? 'Tap <b>+</b> for the next brick · tap outside when done'
+    : `Enter → new line · Ctrl+Enter → next brick <b>${ARROWS[state.dir]}</b> · tap a + to pick direction · Esc → done`);
+}
+
+// On iPhone the keyboard shrinks the visible area without changing innerHeight; keep the hint above it.
+function placeHint() {
+  const kb = vv ? Math.max(0, innerHeight - vv.height - vv.offsetTop) : 0;
+  $('#hint').style.bottom = kb + 18 + 'px';}
+
+// The ✕ hides the tips for good; the ⋯ menu can bring them back.
+$('#hintClose').addEventListener('mousedown', e => e.preventDefault());   // keep the cursor (and phone keyboard) in the brick
+$('#hintClose').onclick = () => {
+  state.settings.hideHint = true;
+  $('#hint').classList.remove('show');
+  commit(); save(); updateMenu(); placeHint();
+  const ta = bricksLayer.querySelector('.editing textarea');
+  if (ta) ta.focus({ preventScroll: true });
+  toast('Tips hidden · bring them back from the ⋯ menu');
+};
+
+/* ---------- toast ---------- */
+let toastTimer = 0;
+function toast(msg, action) {
+  const t = $('#toast'), btn = t.querySelector('button');
+  t.querySelector('span').textContent = msg;
+  btn.textContent = action ? action.label : '';
+  btn.onclick = action ? () => { hideToast(); action.run(); } : null;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, action ? 6000 : 2200);
+}
+function hideToast() { $('#toast').classList.remove('show'); }
+
+/* ---------- day / night + font ---------- */
+let dotColor = '#d4d7dd';
+function applyLook() {
+  applyGrid();
+  $('#spacingItem').textContent = GAP < 12 ? '↔️ Spread bricks out' : '🧱 Pull bricks together';
+  const night = state.settings.theme === 'night';
+  document.body.classList.toggle('night', night);
+  document.querySelector('meta[name=theme-color]').content = night ? '#14161b' : '#ffffff';
+  dotColor = night ? '#353b47' : '#d4d7dd';
+  document.documentElement.style.setProperty('--brick-font', (FONTS[state.settings.font] || FONTS.hand).css);
+  $('#themeItem').textContent = night ? '☀️ Switch to Day' : '🌙 Switch to Night';
+  drawDots();
+}
+
+/* ---------- view ---------- */
+const zoomLabel = $('#zoomLabel');
+let settleTimer = 0, lastHs = 0, lastPct = 0;
+/* Smooth scrolling: the wall keeps its own GPU layer, so sliding it around only moves a finished picture.
+   Only a zoom needs a fresh, sharp redraw, and that happens once the zoom has settled, not mid-swipe.
+   (Not while writing: on iPhone a GPU layer under the text box can leave the typing cursor drawn in the wrong place.) */
+let layerZ = null, lastViewAt = 0;
+function applyView() {
+  const { x, y, z } = state.view;
+  world.style.transform = `translate(${x}px, ${y}px) scale(${z})`;
+  lastViewAt = performance.now();
+  if (editing) { world.classList.remove('moving'); layerZ = null; }
+  else {
+    world.classList.add('moving');
+    if (layerZ === null) layerZ = z;
+    if (z !== layerZ) {
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(sharpen, 260);
+    }
+  }
+  drawDots();
+  const hs = Math.round(Math.min(2, Math.max(0.4, 1 / z)) * 100) / 100;   // handles stay the same size on screen
+  if (hs !== lastHs) { overlay.style.setProperty('--hs', hs); lastHs = hs; }
+  const pct = Math.round(z * 100);
+  if (pct !== lastPct) { zoomLabel.textContent = pct + '%'; lastPct = pct; }
+}
+// After a zoom, redraw the wall crisp at its new size (dropping and re-making its layer), unless it's still moving.
+function sharpen() {
+  if (editing) return;
+  if (performance.now() - lastViewAt < 200) { settleTimer = setTimeout(sharpen, 200); return; }
+  world.classList.remove('moving');
+  void world.offsetWidth;
+  requestAnimationFrame(() => { if (!editing) { world.classList.add('moving'); layerZ = state.view.z; } });
+}
+// Finger and mouse moves can arrive several times per screen refresh; draw at most once per frame.
+let viewQueued = false;
+function requestView() {
+  if (viewQueued) return;
+  viewQueued = true;
+  requestAnimationFrame(() => { viewQueued = false; applyView(); });
+}
+/* Background dots, drawn on a canvas in the same frame as the bricks move so they stay sharp and in step.
+   (A CSS background re-rasterised at fractional sizes and shimmered during pinch-zoom on iPhone.) */
+const dots = $('#dots'), dctx = dots.getContext('2d'), GRID = 24, MIN_STEP = 14, DOT_R = 1.3;
+/* The dot pattern repeats every two dots, so it's drawn once per zoom level on a canvas a little bigger than the
+   screen, and panning just slides that canvas by less than one repeat (a cheap GPU move, no redrawing). */
+const DOT_PAD = 2 * GRID * 4;                            // one repeat at the biggest dot spacing
+let dotsKey = '';
+function sizeDots() {
+  const r = Math.min(2, devicePixelRatio || 1);          // 2x is plenty sharp for 1px dots, and half the memory of 3x
+  const W = innerWidth + DOT_PAD * 2, H = innerHeight + DOT_PAD * 2;
+  dots.width = Math.round(W * r); dots.height = Math.round(H * r);
+  dots.style.width = W + 'px'; dots.style.height = H + 'px';
+  dots.style.willChange = 'transform';
+  dotsKey = '';
+}
+function drawDots() {
+  const { x, y, z } = state.view;
+  // Zoomed far out the grid would crowd together, so every other dot fades away as it gets tight.
+  let n = 1;
+  while (GRID * z * n < MIN_STEP) n *= 2;
+  const step = GRID * z * n, fade = Math.min(1, (step - MIN_STEP) / MIN_STEP), period = 2 * step;
+  const ox = ((x % period) + period) % period, oy = ((y % period) + period) % period;
+  dots.style.transform = `translate(${ox - DOT_PAD}px, ${oy - DOT_PAD}px)`;
+  const key = step + '|' + dotColor;
+  if (key === dotsKey) return;                           // same zoom: the picture is already right
+  dotsKey = key;
+  const r = Math.min(2, devicePixelRatio || 1), W = innerWidth + DOT_PAD * 2, H = innerHeight + DOT_PAD * 2;
+  dctx.setTransform(r, 0, 0, r, 0, 0);
+  dctx.clearRect(0, 0, W, H);
+  const strong = new Path2D(), faint = new Path2D();
+  // Dot (0,0) of the pattern sits at DOT_PAD on the canvas, matching the slide above.
+  for (let i = -Math.ceil(DOT_PAD / step); i * step + DOT_PAD < W + step; i++) {
+    for (let j = -Math.ceil(DOT_PAD / step); j * step + DOT_PAD < H + step; j++) {
+      const px = i * step + DOT_PAD, py = j * step + DOT_PAD, p = ((i % 2) || (j % 2)) ? faint : strong;
+      p.moveTo(px + DOT_R, py); p.arc(px, py, DOT_R, 0, Math.PI * 2);
+    }
+  }
+  dctx.fillStyle = dotColor;
+  dctx.fill(strong);
+  dctx.globalAlpha = fade; dctx.fill(faint); dctx.globalAlpha = 1;
+}
+sizeDots();
+addEventListener('resize', () => { sizeDots(); drawDots(); });
+
+let anim = 0;
+function animateView(to, ms = 420, done) {
+  cancelAnimationFrame(anim);
+  const from = { ...state.view }, t0 = performance.now();
+  const step = now => {
+    const k = 1 - Math.pow(1 - Math.min(1, (now - t0) / ms), 3);
+    state.view = { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k, z: from.z * Math.pow(to.z / from.z, k) };
+    applyView();
+    if (k < 1) anim = requestAnimationFrame(step); else { save(); if (done) done(); }
+  };
+  anim = requestAnimationFrame(step);
+}
+// The view after zooming by `factor`, keeping the screen point (cx, cy) still.
+function zoomedView(factor, cx, cy, v = state.view) {
+  const z = clampZ(v.z * factor), k = z / v.z;
+  return { z, x: cx - (cx - v.x) * k, y: cy - (cy - v.y) * k };
+}
+function zoomAt(factor, cx = innerWidth / 2, cy = innerHeight / 2) {
+  cancelAnimationFrame(anim);
+  state.view = zoomedView(factor, cx, cy);
+  requestView(); save();
+}
+const glideZoom = (factor, cx, cy) => animateView(zoomedView(factor, cx, cy), 300);
+function editView(b) {
+  // Centre the brick in the part of the screen the keyboard leaves visible.
+  const top = vv ? vv.offsetTop : 0, h = vv ? vv.height : innerHeight;
+  const z = Math.max(1, Math.min(3.2, innerWidth * 0.72 / BW, h * 0.5 / BH));
+  const [cx, cy] = center(b);
+  return { z, x: innerWidth / 2 - cx * z, y: top + h * 0.45 - cy * z };
+}
+function fitView() {
+  if (!state.bricks.length) return { z: 1, x: innerWidth / 2 - BW / 2, y: innerHeight / 2 - BH / 2 };
+  const xs = state.bricks.map(b => b.x * HW), ys = state.bricks.map(b => b.y * RH);
+  const x1 = Math.min(...xs), x2 = Math.max(...xs) + BW, y1 = Math.min(...ys), y2 = Math.max(...ys) + BH;
+  const z = Math.min(1, Math.max(ZMIN, Math.min((innerWidth - 160) / (x2 - x1), (innerHeight - 200) / (y2 - y1))));
+  return { z, x: innerWidth / 2 - (x1 + x2) / 2 * z, y: innerHeight / 2 - (y1 + y2) / 2 * z };
+}
+
+/* ---------- brick actions ---------- */
+// Selecting only moves the dashed outline and the bubbles; no bricks are redrawn.
+function select(id) {
+  selected = id;
+  elCache.forEach((c, bid) => c.el.classList.toggle('selected', bid === id));
+  renderOverlay();
+}
+
+function startEdit(id) {
+  if (editing && editing !== id) finishEdit(false);
+  if (!prevView) prevView = { ...state.view };
+  editing = selected = id;
+  roomFull = false;
+  typingHist = { id, undo: [], redo: [], grp: null, t: 0 };   // each visit to a brick starts its own typing history
+  render();
+  updateHistory();
+  justMade = null;
+  animateView(editView(byId(id)), 420, refreshCaret);
+  const ta = bricksLayer.querySelector('.editing textarea');
+  if (ta) { ta.focus({ preventScroll: true }); ta.setSelectionRange(ta.value.length, ta.value.length); }
+}
+
+function finishEdit(zoomBack) {
+  const b = byId(editing);
+  editing = null;
+  typingHist = { id: null, undo: [], redo: [], grp: null, t: 0 };
+  if (b) b.text = b.text.replace(/\n[-\/~][ \t]*$/, '');   // drop a list mark left dangling on the last line
+  if (b && !b.text.trim()) { state.bricks = state.bricks.filter(x => x !== b); selected = null; }
+  commit(); save(); render();
+  if (zoomBack && prevView) animateView(prevView);
+  if (zoomBack) prevView = null;
+  // The 27th brick unlocks patterns; say so once.
+  if (state.bricks.length >= ARRANGE_MIN && !state.settings.patternsUnlocked) {
+    state.settings.patternsUnlocked = true; save();
+    toast('🧩 Patterns unlocked · arrange your wall from the ⋯ menu');
+  }
+}
+
+function newBrickAt(x, y) {
+  const b = { id: uid(), text: '', t: Date.now(), x, y };
+  if (state.settings.lastColor) b.color = state.settings.lastColor;   // new bricks start in the last color picked
+  if (FONTS[state.settings.lastFont]) b.font = state.settings.lastFont;   // ...the last font picked
+  const kind = state.settings.lastKind;                                   // ...and the format picked from + Brick
+  if (KINDS[kind] && kind !== 'plain') { b.kind = kind; if (KINDS[kind].boxes) b.parts = Array(KINDS[kind].boxes).fill(''); }
+  state.bricks.push(b);
+  justMade = b.id;
+  save();
+  return b;
+}
+
+function layNext(dir) {
+  const from = byId(editing || selected);
+  if (!from) return;
+  const D = dirsNow();
+  state.dir = dir; fixDir(); dir = state.dir;
+  const order = [dir, ...Object.keys(D).filter(d => d !== dir)];
+  let spot = order.map(d => [from.x + D[d][0], from.y + D[d][1]]).find(([x, y]) => !at(x, y));
+  if (!spot) spot = nearestFree(from.x, from.y);
+  startEdit(newBrickAt(...spot).id);
+}
+
+function removeBrick(id) {
+  const i = state.bricks.findIndex(b => b.id === id);
+  if (i < 0) return;
+  state.bricks.splice(i, 1);
+  selected = null; commit(); save(); render();
+  toast('Brick removed', { label: 'Undo', run: undoWall });
+}
+
+/* ---------- pointer: map-style gestures + press-and-hold to move bricks ----------
+   One finger drags the wall (and flicks glide). Pinch zooms, two fingers pan.
+   Double-tap zooms in, two-finger tap zooms out, double-tap-and-drag up/down zooms.
+   Triple-tap empty space lays a brick. Press and hold a brick to pick it up and move it. */
+const HOLD_MS = 380, TAP_GAP = 320;
+let drag = null, holdTimer = 0, tapTimer = 0, taps = { n: 0, t: 0, x: 0, y: 0 };
+const pointers = new Map();   // fingers (or the mouse) currently down on the board
+const toWorld = (sx, sy) => [(sx - state.view.x) / state.view.z, (sy - state.view.y) / state.view.z];
+const twoFingers = () => {
+  const [a, b] = [...pointers.values()];
+  return { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, mx: (a[0] + b[0]) / 2, my: (a[1] + b[1]) / 2 };
+};
+const nearLastTap = e => Date.now() - taps.t < TAP_GAP + 80 &&
+  Math.hypot(e.clientX - taps.x, e.clientY - taps.y) < (e.pointerType === 'touch' ? 40 : 14);
+const gesture = (kind, x, y, extra) => ({ kind, sx: x, sy: y, ox: state.view.x, oy: state.view.y, view: { ...state.view },
+  moved: false, slop: 6, samples: [[performance.now(), x, y]], ...extra });
+
+// Put a carried brick back down where it was (it is moved with `translate`, so its spot never changed).
+function setDown(d) { d.el.classList.remove('dragging'); d.el.style.translate = ''; renderOverlay(); }
+
+function startPinch() {
+  clearTimeout(holdTimer);
+  if (drag && drag.kind === 'brick' && drag.lifted) setDown(drag);   // a second finger cancels a brick being carried
+  viewport.classList.remove('panning');
+  taps.n = 0;
+  drag = { kind: 'pinch', ...twoFingers(), view: { ...state.view }, t0: performance.now(), moved: false };
+}
+
+function liftBrick() {
+  if (!drag || drag.kind !== 'brick' || drag.moved) return;
+  const d = drag;
+  d.lifted = true;
+  // Where the finger grabbed it, in wall units, so the brick stays under the finger even while the wall scrolls.
+  d.px = d.sx; d.py = d.sy;
+  d.w0 = toWorld(d.sx, d.sy);
+  d.grab = [d.w0[0] - (d.b.x * HW + BW / 2), d.w0[1] - (d.b.y * RH + BH / 2)];
+  overlay.innerHTML = '';
+  d.el.classList.add('dragging');
+  try { navigator.vibrate && navigator.vibrate(12); } catch {}
+  edgeScroll();
+}
+function moveCarried(d) {
+  const [wx, wy] = toWorld(d.px, d.py);
+  d.el.style.translate = `${wx - d.w0[0]}px ${wy - d.w0[1]}px`;
+}
+/* Carrying a brick near an edge of the screen slides the wall that way, faster the closer it gets,
+   so a brick can be taken anywhere without letting go. */
+let edgeRaf = 0;
+function edgeScroll() {
+  cancelAnimationFrame(edgeRaf);
+  let last = performance.now();
+  const tick = now => {
+    const d = drag;
+    if (!d || d.kind !== 'brick' || !d.lifted) return;
+    const dt = Math.min(32, now - last), zone = isTouch() ? 60 : 70;
+    last = now;
+    const push = (p, size) => {
+      const k = p < zone ? -(zone - p) / zone : p > size - zone ? (p - (size - zone)) / zone : 0;
+      return Math.sign(k) * Math.min(1, k * k);              // gentle at the edge of the zone, full speed at the screen edge
+    };
+    const vx = push(d.px, innerWidth), vy = push(d.py, innerHeight);
+    if (vx || vy) {
+      const speed = 0.9 * dt;                                 // up to ~14px a frame
+      state.view.x -= vx * speed; state.view.y -= vy * speed;
+      applyView(); moveCarried(d);
+      d.scrolled = true;
+    }
+    edgeRaf = requestAnimationFrame(tick);
+  };
+  edgeRaf = requestAnimationFrame(tick);
+}
+
+// Keep gliding after a flick, slowing down like a map does.
+function fling(d) {
+  const now = performance.now(), recent = d.samples.filter(s => now - s[0] < 100);
+  if (recent.length < 2) return false;
+  const [t0, x0, y0] = recent[0], [t1, x1, y1] = recent[recent.length - 1];
+  if (now - t1 > 60 || t1 - t0 < 8) return false;
+  let vx = (x1 - x0) / (t1 - t0), vy = (y1 - y0) / (t1 - t0), last = now;
+  if (Math.hypot(vx, vy) < 0.3) return false;
+  const step = t => {
+    const dt = Math.min(32, t - last); last = t;
+    state.view.x += vx * dt; state.view.y += vy * dt;
+    const f = Math.exp(-dt / 325); vx *= f; vy *= f;
+    applyView();
+    if (Math.hypot(vx, vy) > 0.02) anim = requestAnimationFrame(step); else save();
+  };
+  anim = requestAnimationFrame(step);
+  return true;
+}
+
+viewport.addEventListener('contextmenu', e => e.preventDefault());   // long-press shouldn't pop a menu
+
+viewport.addEventListener('pointerdown', e => {
+  closeMenu(); closeKindMenu();
+  if (e.button !== 0 || e.target.closest('button') || e.target.tagName === 'TEXTAREA') return;
+  cancelAnimationFrame(anim);
+  if (e.pointerType === 'mouse') pointers.clear();   // never let a lost mouse-up look like a second finger
+  pointers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (pointers.size === 2) return startPinch();
+  if (pointers.size > 2) return;
+  const x = e.clientX, y = e.clientY, slop = e.pointerType === 'touch' ? 10 : 5;
+  const el = e.target.closest('.brick'), b = el && byId(el.dataset.id);
+  // Right after a tap: pressing again and dragging zooms (up = in, down = out). Without dragging it's a
+  // double-tap (zoom in) or, on the third tap, a new brick.
+  if (!el && taps.n >= 1 && nearLastTap(e)) {
+    clearTimeout(tapTimer);
+    drag = gesture(taps.n === 2 ? 'tap3' : 'tap2', x, y, { slop });
+    return;
+  }
+  if (b && b.id !== editing) {
+    drag = gesture('brick', x, y, { el, b, lifted: false, slop });
+    holdTimer = setTimeout(liftBrick, HOLD_MS);
+  } else {
+    drag = gesture('pan', x, y, { slop, onBrick: !!b });
+  }
+});
+
+addEventListener('pointermove', e => {
+  if (pointers.has(e.pointerId)) pointers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (!drag) return;
+  if (drag.kind === 'pinch') {
+    if (pointers.size < 2) return;
+    // Zoom by how far the fingers spread, keeping the spot between them under the fingers (which also pans).
+    const { d, mx, my } = twoFingers(), v = drag.view;
+    if (Math.abs(d - drag.d) > 12 || Math.hypot(mx - drag.mx, my - drag.my) > 12) drag.moved = true;
+    const z = clampZ(v.z * d / drag.d), k = z / v.z;
+    state.view = { z, x: mx - (drag.mx - v.x) * k, y: my - (drag.my - v.y) * k };
+    requestView();
+    return;
+  }
+  if (!pointers.has(e.pointerId)) return;
+  const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+  if (!drag.moved && Math.hypot(dx, dy) < drag.slop) return;
+  drag.moved = true;
+  if (drag.kind === 'brick' && !drag.lifted) {           // moved before the hold finished: it's a pan, not a pick-up
+    clearTimeout(holdTimer);
+    drag.kind = 'pan';
+  }
+  if (drag.kind === 'tap2' || drag.kind === 'tap3') drag.kind = 'qzoom';
+  if (drag.kind === 'pan') {
+    viewport.classList.add('panning');
+    state.view.x = drag.ox + dx; state.view.y = drag.oy + dy; requestView();
+    drag.samples.push([performance.now(), e.clientX, e.clientY]);
+    if (drag.samples.length > 8) drag.samples.shift();
+  } else if (drag.kind === 'qzoom') {                    // tap, then press and drag: up zooms in, down zooms out
+    state.view = zoomedView(Math.exp(-dy * 0.009), drag.sx, drag.sy, drag.view);
+    requestView();
+  } else if (drag.kind === 'brick') {                    // `translate` moves it on the GPU without re-laying out the wall
+    drag.px = e.clientX; drag.py = e.clientY;
+    moveCarried(drag);
+  }
+});
+
+addEventListener('pointerup', e => {
+  const wasDown = pointers.delete(e.pointerId);
+  clearTimeout(holdTimer);
+  if (!drag || !wasDown) return;
+  if (drag.kind === 'pinch') {
+    if (pointers.size === 1) {                           // one finger left: keep panning with it
+      const [[px, py]] = [...pointers.values()], quick = !drag.moved && performance.now() - drag.t0 < 350;
+      drag = gesture('pan', px, py, { slop: 10, twoTap: quick ? { t0: drag.t0, x: drag.mx, y: drag.my } : null });
+    } else if (!pointers.size) { drag = null; save(); }
+    return;
+  }
+  const d = drag;
+  drag = null;
+  viewport.classList.remove('panning');
+
+  if (d.kind === 'brick') {
+    taps.n = 0;
+    if (d.lifted) {
+      cancelAnimationFrame(edgeRaf);
+      setDown(d);
+      if (d.moved || d.scrolled) {                       // drop onto the nearest free grid spot
+        const [wx, wy] = toWorld(e.clientX, e.clientY);
+        [d.b.x, d.b.y] = nearestFree(...snap(wx - d.grab[0], wy - d.grab[1]), d.b.id);
+        commit();
+      }
+      selected = d.b.id; save(); render();
+      return;
+    }
+    if (editing) finishEdit(false);
+    return d.b.id === selected ? startEdit(d.b.id) : select(d.b.id);
+  }
+  if (d.kind === 'qzoom') { taps.n = 0; return save(); }
+  if (d.kind === 'tap3') {                               // triple-tap: lay a brick right here
+    taps.n = 0;
+    if (editing) finishEdit(false);
+    prevView = null;
+    return startEdit(newBrickAt(...nearestFree(...snap(...toWorld(e.clientX, e.clientY)))).id);
+  }
+  // d.kind === 'pan', or 'tap2' (a second tap that didn't drag: handled below as a double-tap)
+  if (d.moved) { taps.n = 0; if (!fling(d)) save(); return; }
+  if (d.twoTap && performance.now() - d.twoTap.t0 < 450) { taps.n = 0; return glideZoom(0.5, d.twoTap.x, d.twoTap.y); }
+  if (d.onBrick) return;                                 // a tap on the edge of the brick being written
+  // A tap on empty board: close the editor, deselect, double-tap zoom, or (triple) lay a brick.
+  // One tap off the brick finishes writing and clears its bubbles too.
+  if (editing) { taps.n = 0; selected = null; return finishEdit(true); }
+  const x = e.clientX, y = e.clientY;
+  if (taps.n === 1 && nearLastTap(e)) {
+    taps = { n: 2, t: Date.now(), x, y };
+    // Wait a moment in case a third tap is coming; if not, it was a double-tap: zoom in.
+    tapTimer = setTimeout(() => { taps.n = 0; glideZoom(2, x, y); }, TAP_GAP);
+    return;
+  }
+  taps = { n: 1, t: Date.now(), x, y };
+  if (selected) select(null);
+});
+
+// iOS cancels a touch when it takes over the gesture; drop whatever was in progress.
+addEventListener('pointercancel', e => {
+  pointers.delete(e.pointerId);
+  clearTimeout(holdTimer);
+  if (!drag) return;
+  if (drag.kind === 'brick' && drag.lifted) setDown(drag);
+  if (drag.kind !== 'pinch' || !pointers.size) { drag = null; viewport.classList.remove('panning'); save(); }
+});
+
+/* Turning the phone (or the keyboard opening) resizes the screen several times in a row.
+   Wait for it to settle, re-centre the brick being written, then put the typing cursor back on it:
+   iPhone otherwise keeps drawing the cursor where the brick used to be. */
+let settleScreen = 0;
+function onScreenChange() {
+  placeHint();
+  if (!editing) return;
+  clearTimeout(settleScreen);
+  settleScreen = setTimeout(() => { if (editing) animateView(editView(byId(editing)), 220, refreshCaret); }, 180);
+}
+function refreshCaret() {
+  const ta = editorBox();
+  if (!ta || document.activeElement !== ta) return;
+  const s = ta.selectionStart, e = ta.selectionEnd, d = ta.selectionDirection;
+  ta.style.paddingTop = '0.5px';                         // a tiny re-layout makes the browser redraw the cursor
+  requestAnimationFrame(() => { ta.style.paddingTop = ''; ta.setSelectionRange(s, e, d); });
+}
+if (vv) {
+  vv.addEventListener('resize', onScreenChange);
+  vv.addEventListener('scroll', placeHint);
+}
+addEventListener('orientationchange', onScreenChange);
+addEventListener('resize', onScreenChange);
+
+overlay.addEventListener('click', e => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  if (btn.classList.contains('trash')) return removeBrick(selected);
+  if (btn.classList.contains('paint')) return pickBrickColor(selected);
+  if (btn.classList.contains('fontb')) return pickBrickFont(selected);
+  if (btn.classList.contains('mic-b')) return micTap();
+  layNext(btn.dataset.dir);
+});
+
+viewport.addEventListener('wheel', e => {
+  e.preventDefault(); zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX, e.clientY);
+}, { passive: false });
+
+addEventListener('keydown', e => {
+  if (e.key === 'Escape' && $('#menu').classList.contains('open')) return closeMenu();
+  if (e.key === 'Escape' && $('#kindMenu').classList.contains('open')) return closeKindMenu();
+  if (modals || document.body.classList.contains('locked')) return;
+  // Undo: Ctrl+Z. Redo: Ctrl+Shift+C (Ctrl+Y and Ctrl+Shift+Z work too). Cmd on a Mac.
+  if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    const k = e.key.toLowerCase();
+    const isUndo = k === 'z' && !e.shiftKey, isRedo = (k === 'c' && e.shiftKey) || (k === 'z' && e.shiftKey) || k === 'y';
+    if (isUndo || isRedo) {
+      // While writing, undo/redo step through the typing word by word (same as the buttons).
+      e.preventDefault();
+      return isUndo ? undo() : redo();
+    }
+  }
+  if (editing) return;
+  if (e.key === 'Escape' && selected) select(null);
+  if ((e.key === 'Delete' || e.key === 'Backspace') && selected) removeBrick(selected);
+  if (e.key === 'Enter' && selected) { e.preventDefault(); startEdit(selected); }
+});
+
+/* ---------- dialogs ---------- */
+let modals = 0;
+const setModal = n => { modals += n; document.body.classList.toggle('modal', modals > 0); };
+
+// A small card with a title, text and buttons; resolves with the chosen button's value.
+// Escape or a tap outside picks the first button, so put the safe choice first.
+// onMount(card, close) can wire up extra controls placed in the body.
+// closeX adds a ✕ in the top-right corner (same as the first button); left puts the buttons on the left.
+function ask({ title, body = '', html = false, buttons, input = null, onMount = null, closeX = false, left = false }) {
+  return new Promise(resolve => {
+    const sheet = $('#sheet'), card = sheet.querySelector('.card');
+    card.innerHTML = '';
+    const h = document.createElement('h2');
+    h.textContent = title;
+    card.append(h);
+    if (body) {
+      const p = document.createElement('div');
+      p.className = 'body';
+      if (html) p.innerHTML = body; else p.textContent = body;
+      card.append(p);
+    }
+    let field = null;
+    if (input) {
+      field = document.createElement('input');
+      field.placeholder = input.placeholder;
+      field.autocomplete = 'off';
+      card.append(field);
+    }
+    if (closeX) {
+      h.classList.add('has-x');
+      const x = document.createElement('button');
+      x.className = 'x-close';
+      x.textContent = '✕';
+      x.title = 'Close';
+      x.setAttribute('aria-label', 'Close');
+      x.onclick = () => close(buttons[0].value);
+      card.prepend(x);
+    }
+    const row = document.createElement('div');
+    row.className = 'actions' + (left ? ' left' : '');
+    for (const b of buttons) {
+      const btn = document.createElement('button');
+      btn.textContent = b.label;
+      if (b.style) btn.className = b.style;
+      btn.onclick = () => {
+        if (b.needsInput && field.value.trim().toUpperCase() !== input.match) {
+          field.classList.remove('shake'); void field.offsetWidth; field.classList.add('shake');
+          return;
+        }
+        close(b.value);
+      };
+      row.append(btn);
+    }
+    card.append(row);
+    const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); close(buttons[0].value); } };
+    // Only a tap that both starts and ends on the backdrop closes it (not a color drag that ends outside the card).
+    let downOnBackdrop = false;
+    sheet.onpointerdown = e => { downOnBackdrop = e.target === sheet; };
+    const onBackdrop = e => { if (e.target === sheet && downOnBackdrop) close(buttons[0].value); };
+    let closed = false;
+    function close(v) {
+      if (closed) return;
+      closed = true;
+      sheet.classList.remove('open');
+      removeEventListener('keydown', onKey, true);
+      sheet.removeEventListener('click', onBackdrop);
+      setModal(-1);
+      resolve(v);
+    }
+    addEventListener('keydown', onKey, true);
+    sheet.addEventListener('click', onBackdrop);
+    setModal(1);
+    sheet.classList.add('open');
+    card.scrollTop = 0;
+    if (onMount) onMount(card, close);
+    (field || (left ? row.firstChild : row.lastChild)).focus({ preventScroll: true });
+  });
+}
+const shakeEl = el => { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); };
+
+/* ---------- first-launch guide ---------- */
+async function showGuide() {
+  const tap = isTouch() ? 'Tap' : 'Click';
+  const steps = [
+    { title: 'Unload a thought', art: '<div class="mini-brick">Coffee #3. Probably too many.</div>',
+      text: `${isTouch() ? 'Triple-tap' : 'Triple-click'} anywhere on the board to lay a brick. Each brick holds up to ${MAX} characters, so keep it short.` },
+    { title: 'Build in any direction', art: '<span class="mini-plus">+</span><div class="mini-brick">Call mom back about Sunday</div><span class="mini-plus">+</span>',
+      text: `${tap} a brick, then ${tap.toLowerCase()} a <b>+</b> bubble to lay the next brick on that side. ${tap} a brick twice to write in it. <b>Press and hold</b> a brick to move it.` },
+    { title: 'Move around like a map', art: '🗺️',
+      text: isTouch() ? 'Drag to move around, pinch to zoom, double-tap to zoom in and tap with two fingers to zoom out.'
+                      : 'Drag to move around and scroll to zoom. Double-click zooms in. Ctrl+Z undoes and Ctrl+Shift+C redoes.' },
+    { title: 'Private by design', art: '🔒',
+      text: `Your bricks stay on this device: no account, no ads, no tracking. Tap a brick's <b>🎨</b> or <b>Aa</b> bubble to style it, and pick a format from <b>+ Brick</b>. From the <b>⋯</b> menu you can save a backup or set a passcode.</p><div class="motto-sm" style="text-align:center">${MOTTO}</div><p>` },
+  ];
+  for (let i = 0; i < steps.length; i++) {
+    const s = steps[i], last = i === steps.length - 1;
+    const dotsHtml = steps.map((_, j) => `<i class="${j === i ? 'on' : ''}"></i>`).join('');
+    const go = await ask({
+      title: s.title, html: true,
+      body: `<div class="art">${s.art}</div><p>${s.text}</p><div class="steps">${dotsHtml}</div>`,
+      buttons: [{ label: last ? 'Close' : 'Skip', value: false }, { label: last ? 'Start building' : 'Next', value: true, style: 'primary' }],
+    });
+    if (!go) break;
+  }
+  state.settings.seenGuide = true;
+  save();
+}
+
+/* ---------- what's new ---------- */
+const newsList = items => `<ul class="news">${items.map(([i, t]) => `<li><span>${i}</span><span>${t}</span></li>`).join('')}</ul>`;
+function showNews(releases) {
+  const items = releases.flatMap(r => r.items);
+  return ask({
+    title: `What's new in Brickwall`, html: true,
+    body: `<span class="version">Version ${releases[0].v}</span>${newsList(items)}<div class="motto-sm" style="text-align:center">${MOTTO}</div>`,
+    buttons: [{ label: 'Got it', value: true, style: 'primary' }, { label: 'See all updates', value: 'all' }],
+    closeX: true, left: true,
+  }).then(v => v === 'all' && showHistory());
+}
+// Every update and what it did, newest first.
+function showHistory() {
+  const body = RELEASES.map(r => `<h3>Version ${r.v} <small>· ${r.date}${r.v === APP_VERSION ? ' · you have this one' : ''}</small></h3>${newsList(r.items)}`).join('')
+    + EARLIER.map(g => `<h3>${g.title}</h3>${newsList(g.items)}`).join('');
+  return ask({
+    title: 'Update history', html: true,
+    body: `<div class="hist">${body}</div><div class="motto-sm" style="text-align:center">${MOTTO}</div>`,
+    buttons: [{ label: 'Close', value: true, style: 'primary' }],
+    closeX: true, left: true,
+  });
+}
+// Announce once per person after a big update, including any small updates since they last looked.
+// Anyone without a record has 1.1.2 or older.
+async function announceUpdates() {
+  const seen = state.settings.seenVersion || '0';
+  if (cmpVer(seen, APP_VERSION) >= 0) return;
+  const fresh = RELEASES.filter(r => cmpVer(r.v, seen) > 0 && cmpVer(r.v, APP_VERSION) <= 0);
+  if (fresh.some(r => r.big)) await showNews(fresh);
+  state.settings.seenVersion = APP_VERSION;
+  save();
+}
+
+/* ---------- colors + font pickers ---------- */
+function swatchHtml(c, n) { return `<button class="sw${n ? ' on' : ''}" data-c="${c}" data-n="${n || ''}" style="background:${c}" title="${c}" aria-label="${c}"></button>`; }
+const customHtml = '<button class="sw custom" title="Any color" aria-label="Any color">+</button>';
+const recentColors = () => state.settings.recentColors || [];
+function rememberColor(c) { state.settings.recentColors = [c, ...recentColors().filter(x => x !== c)].slice(0, 8); }
+const recentHtml = () => recentColors().length ? '<div class="label-sm">Recently used</div><div class="swatches recent"></div>' : '';
+const spectrumHtml = (label) => `<div class="custom-panel" hidden><div class="spectrum"><i class="spot"></i></div>
+  <div class="custom-row"><span class="preview"></span><input class="hex-in" placeholder="#3D8BD9" maxlength="7" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Color code"><button class="use" disabled>${label}</button></div></div>`;
+
+function hslHex(h, s, l) {
+  const a = s * Math.min(l, 1 - l), f = n => { const k = (n + h / 30) % 12; return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+  return rgbHex([f(0), f(8), f(4)].map(v => v * 255));
+}
+/* The custom color panel. Touching or dragging only previews the color; nothing is picked until
+   "Use this color" is tapped (the phone's own color wheel picked whatever was touched first). */
+// Reads "#3d8bd9", "3D8BD9" or the short "#38d"; returns "#3d8bd9", or null if it isn't a color code.
+function parseHex(s) {
+  let h = String(s).trim().replace(/^#/, '').toLowerCase();
+  if (/^[0-9a-f]{3}$/.test(h)) h = [...h].map(c => c + c).join('');
+  return /^[0-9a-f]{6}$/.test(h) ? '#' + h : null;
+}
+// Where a color sits on the spectrum (left-right = hue, top-bottom = light to dark).
+function spectrumSpot(hex) {
+  const [r, g, b] = hexRgb(hex).map(v => v / 255), mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  let h = 0;
+  if (d) h = mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h / 6, 1 - l];
+}
+function wireSpectrum(card, onUse) {
+  const panel = card.querySelector('.custom-panel'), spec = panel.querySelector('.spectrum'), spot = panel.querySelector('.spot');
+  const prev = panel.querySelector('.preview'), hexIn = panel.querySelector('.hex-in'), use = panel.querySelector('.use');
+  let color = null, raf = 0, last = null;
+  const setColor = (c, x, y, fromTyping) => {
+    color = c;
+    spot.style.left = x * 100 + '%'; spot.style.top = y * 100 + '%';
+    spot.style.background = prev.style.background = c;
+    if (!fromTyping) { hexIn.value = c.toUpperCase(); hexIn.classList.remove('bad'); }
+    spec.classList.add('touched');
+    use.disabled = false;
+  };
+  const show = () => {
+    raf = 0;
+    const r = spec.getBoundingClientRect();
+    const x = Math.min(1, Math.max(0, (last[0] - r.left) / r.width)), y = Math.min(1, Math.max(0, (last[1] - r.top) / r.height));
+    setColor(hslHex(Math.min(359.9, x * 360), 1, 1 - y), x, y);
+  };
+  // Typing an exact code previews it as soon as it's complete; Enter or the button uses it.
+  hexIn.addEventListener('input', () => {
+    const c = parseHex(hexIn.value);
+    hexIn.classList.toggle('bad', !c && hexIn.value.replace('#', '').length >= 6);
+    if (c) setColor(c, ...spectrumSpot(c), true); else { color = null; use.disabled = true; }
+  });
+  hexIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); if (color) onUse(color); } });
+  const track = e => { last = [e.clientX, e.clientY]; if (!raf) raf = requestAnimationFrame(show); };
+  spec.addEventListener('pointerdown', e => { e.preventDefault(); spec.setPointerCapture(e.pointerId); track(e); spec.addEventListener('pointermove', track); });
+  const stop = () => spec.removeEventListener('pointermove', track);
+  spec.addEventListener('pointerup', stop);
+  spec.addEventListener('pointercancel', stop);
+  use.onclick = () => { if (color) onUse(color); };
+  return open => { panel.hidden = open === undefined ? !panel.hidden : !open; card.querySelector('.sw.custom').classList.toggle('on', !panel.hidden); };
+}
+
+async function pickWallColors() {
+  let picks = [...(state.settings.palette || [])], lastPicked = null;
+  const r = await ask({
+    title: 'Brick colors', html: true,
+    body: `<p>Pick up to 3 colors for your wall. Bricks mix them like a real wall. Bricks you colored one by one keep their own color.</p>
+      <div class="picks"></div>${recentHtml()}<div class="label-sm">All colors</div><div class="swatches all"></div>${spectrumHtml('Add this color')}`,
+    buttons: [{ label: 'Cancel', value: null }, { label: 'Classic brick', value: 'classic' }, { label: 'Save', value: 'save', style: 'primary' }],
+    onMount: card => {
+      const grid = card.querySelector('.swatches.all'), recent = card.querySelector('.swatches.recent'), bar = card.querySelector('.picks');
+      const draw = () => {
+        const all = [...new Set([...SWATCHES, ...picks])], n = c => picks.indexOf(c) + 1;
+        grid.innerHTML = all.map(c => swatchHtml(c, n(c))).join('') + customHtml;
+        if (recent) recent.innerHTML = recentColors().map(c => swatchHtml(c, n(c))).join('');
+        bar.innerHTML = picks.length ? picks.map(c => `<i style="background:${c}"></i>`).join('') + `<span>${picks.length} of 3</span>`
+                                     : '<span>No colors picked: classic brick reds</span>';
+      };
+      const toggle = c => {
+        if (picks.includes(c)) picks = picks.filter(x => x !== c);
+        else if (picks.length >= 3) return shakeEl(grid);
+        else { picks.push(c); lastPicked = c; }
+        if (!picks.includes(lastPicked)) lastPicked = null;
+        draw();
+      };
+      const panel = wireSpectrum(card, c => { if (!picks.includes(c)) toggle(c); panel(false); });
+      card.querySelector('.body').addEventListener('click', ev => {
+        const sw = ev.target.closest('button.sw');
+        if (!sw) return;
+        if (sw.classList.contains('custom')) return panel();
+        toggle(sw.dataset.c);
+      });
+      draw();
+    },
+  });
+  if (!r) return;
+  state.settings.palette = r === 'save' && picks.length ? picks : null;
+  if (state.settings.palette) [...picks].reverse().forEach(rememberColor);
+  // New bricks start in the last color picked here; "Classic brick" sends them back to the classic reds.
+  state.settings.lastColor = state.settings.palette ? lastPicked || picks[picks.length - 1] : null;
+  commit(); save(); render();
+  toast(state.settings.palette ? 'Wall colors updated · new bricks start in your last pick' : 'Back to classic brick');
+}
+
+async function pickBrickColor(id) {
+  const b = byId(id);
+  if (!b) return;
+  let chosen = null;
+  const r = await ask({
+    title: 'Color this brick', html: true,
+    body: `<p>Tap a color for just this brick. New bricks will start in it too.</p>${recentHtml()}<div class="label-sm">All colors</div><div class="swatches all"></div>${spectrumHtml('Use this color')}`,
+    buttons: [{ label: 'Cancel', value: null }, { label: 'Use wall colors', value: 'reset' }],
+    onMount: (card, close) => {
+      const mark = c => c === b.color ? '✓' : '';
+      card.querySelector('.swatches.all').innerHTML = SWATCHES.map(c => swatchHtml(c, mark(c))).join('') + customHtml;
+      const recent = card.querySelector('.swatches.recent');
+      if (recent) recent.innerHTML = recentColors().map(c => swatchHtml(c, mark(c))).join('');
+      const panel = wireSpectrum(card, c => { chosen = c; close('set'); });
+      card.querySelector('.body').addEventListener('click', ev => {
+        const sw = ev.target.closest('button.sw');
+        if (!sw) return;
+        if (sw.classList.contains('custom')) return panel();
+        chosen = sw.dataset.c; close('set');
+      });
+    },
+  });
+  if (!r) return;
+  if (r === 'set') { b.color = chosen; rememberColor(chosen); state.settings.lastColor = chosen; }
+  else { delete b.color; state.settings.lastColor = null; }
+  selected = b.id; commit(); save(); render();
+  if (r === 'set') toast('Brick colored · new bricks will start in this color');
+}
+
+// Each brick has its own font, picked from the Aa bubble next to 🎨. New bricks start in the last one picked.
+async function pickBrickFont(id) {
+  const b = byId(id);
+  if (!b) return;
+  const cur = FONTS[b.font] ? b.font : FONTS[state.settings.font] ? state.settings.font : 'hand';
+  const sample = esc(b.text.replace(/\s+/g, ' ').trim().slice(0, 26)) || 'Unload a thought';
+  let chosen = null, all = false;
+  const r = await ask({
+    title: 'Font for this brick', html: true,
+    body: `<p>Tap a font for this brick. New bricks will start in it too.</p><div class="fonts"></div>
+      <label class="allrow"><input type="checkbox"> Use it on every brick</label>`,
+    buttons: [{ label: 'Cancel', value: null }],
+    onMount: (card, close) => {
+      const list = card.querySelector('.fonts');
+      list.innerHTML = Object.entries(FONTS).map(([k, f]) =>
+        `<button data-f="${k}" class="${k === cur ? 'on' : ''}"><span class="sample" style='font-family:${f.css}'>${sample}</span><span class="label">${esc(f.name)}</span></button>`).join('');
+      list.onclick = ev => {
+        const btn = ev.target.closest('button');
+        if (!btn) return;
+        chosen = btn.dataset.f;
+        all = card.querySelector('.allrow input').checked;
+        close('set');
+      };
+    },
+  });
+  if (r !== 'set') return;
+  if (all) state.bricks.forEach(x => { x.font = chosen; }); else b.font = chosen;
+  state.settings.lastFont = chosen;
+  selected = b.id; commit(); save(); render();
+  toast(all ? `${FONTS[chosen].name} on every brick` : `${FONTS[chosen].name} · new bricks will start in it too`);
+}
+
+/* ---------- arrange the wall in patterns (27+ bricks) ---------- */
+async function pickPattern() {
+  const n = state.bricks.length;
+  if (n < ARRANGE_MIN) return toast(`🧩 Patterns unlock at ${ARRANGE_MIN} bricks · ${ARRANGE_MIN - n} to go`);
+  const prev = state.settings.arrange || {};
+  let pat = PATTERNS[prev.p] && prev.v >= 2 ? prev.p : 'rows', order = ['old', 'new', 'shuffle'].includes(prev.o) ? prev.o : 'old',
+    lean = prev.d === 'l' ? 'l' : 'r';
+  const r = await ask({
+    title: 'Arrange in patterns', html: true,
+    body: `<p>Line all ${n} bricks up snug together, 3 at a time. You can undo it.</p>
+      <div class="label-sm">Pattern</div>
+      <div class="pats">${Object.entries(PATTERNS).map(([k, p]) =>
+        `<button data-p="${k}"><span class="pat">${p.icon.map(([l, t]) => `<i style="left:${l}px;top:${t}px"></i>`).join('')}</span>${p.name}</button>`).join('')}</div>
+      <div class="lean-row"><div class="label-sm">Diagonal direction</div>
+      <div class="seg two"><button data-d="r">↖ Left</button><button data-d="l">↗ Right</button></div></div>
+      <div class="label-sm">Order</div>
+      <div class="seg"><button data-o="old">Oldest first</button><button data-o="new">Newest first</button><button data-o="shuffle">Shuffle</button></div>`,
+    buttons: [{ label: 'Cancel', value: false }, { label: 'Arrange', value: true, style: 'primary' }],
+    onMount: card => {
+      const show = () => {
+        card.querySelectorAll('[data-p]').forEach(b => b.classList.toggle('on', b.dataset.p === pat));
+        card.querySelectorAll('[data-o]').forEach(b => b.classList.toggle('on', b.dataset.o === order));
+        card.querySelectorAll('[data-d]').forEach(b => b.classList.toggle('on', b.dataset.d === lean));
+        // Left/right only matters for Diagonal; its little preview leans the chosen way.
+        card.querySelector('.lean-row').hidden = pat !== 'diag';
+        card.querySelector('[data-p="diag"] .pat').classList.toggle('flip', lean === 'l');
+      };
+      card.querySelector('.body').addEventListener('click', ev => {
+        const b = ev.target.closest('button');
+        if (!b) return;
+        if (b.dataset.p) pat = b.dataset.p;
+        if (b.dataset.o) order = b.dataset.o;
+        if (b.dataset.d) lean = b.dataset.d;
+        show();
+      });
+      show();
+    },
+  });
+  if (!r) return;
+  state.settings.arrange = { p: pat, o: order, d: lean, v: 2 };   // v: 2 = the snug patterns from 1.2.1
+  arrange(pat, order, lean);
+}
+
+function arrange(patKey, order, lean = 'r') {
+  if (editing) finishEdit(false);
+  prevView = null; selected = null;
+  const p = PATTERNS[patKey], before = wherePlaced();
+  const list = [...state.bricks];
+  // Swapped on purpose (user's choice, 1.2.4): "Oldest first" lays the newest bricks first and "Newest first" the oldest.
+  if (order === 'old') list.sort((a, b) => b.t - a.t);
+  else if (order === 'new') list.sort((a, b) => a.t - b.t);
+  else for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
+  // Groups fill left to right, then top to bottom, in a block shaped roughly like the screen.
+  let x0 = Math.min(...list.map(b => b.x)), y0 = Math.min(...list.map(b => b.y));
+  if (p.grid === 'straight') x0 -= ((x0 % 2) + 2) % 2;   // start on the grid the pattern uses
+  else if (Math.abs(x0 + y0) % 2) x0--;
+  {
+    // Rows of 3: a wall 3 bricks wide. Columns of 3: a wall 3 bricks tall. Brick wall: one big wall shaped like the screen.
+    // Diagonal: staircases side by side, enough per band that the whole slanted block fits the screen's shape.
+    const ratio = innerWidth / innerHeight;
+    const w = p.wide === 'diag' ? Math.max(2, Math.round(Math.sqrt(Math.ceil(list.length / 3) * ratio * 3 * RH / (2 * HW))))
+      : p.wide ? Math.max(5, Math.round(Math.sqrt(list.length * ratio * RH / (2 * HW)))) : 3;
+    const spots = list.map((b, i) => p.slot(i, w));
+    if (patKey === 'diag' && lean === 'l') {
+      // "↗ Right" (lean 'l'): mirror it so the wall climbs up to the right ('r', the default, climbs up to the left). An even shift keeps every brick on the brick pattern.
+      let far = Math.max(...spots.map(s => s[0]));
+      far += far % 2;
+      spots.forEach(s => { s[0] = far - s[0]; });
+    }
+    list.forEach((b, i) => { b.x = x0 + spots[i][0]; b.y = y0 + spots[i][1]; });
+  }
+  state.settings.grid = p.grid;
+  applyGrid();
+  commit(); save(); render();
+  slideFrom(before);
+  animateView(fitView(), 600);
+  const how = { old: 'oldest first', new: 'newest first', shuffle: 'shuffled' }[order];
+  toast(`Arranged ${p.name.toLowerCase()} · ${how}`, { label: 'Undo', run: undoWall });
+}
+// Where every brick sits on the wall right now, to slide from after a change.
+const wherePlaced = () => new Map(state.bricks.map(b => [b.id, [b.x * HW, b.y * RH]]));
+// Snug together (default) or spread out like the original wall. Bricks keep their spots; only the gaps change.
+function toggleSpacing() {
+  const before = wherePlaced();
+  state.settings.spacing = GAP < 12 ? 'spread' : 'together';
+  applyLook(); commit(); save(); render();
+  slideFrom(before);
+  toast(GAP < 12 ? '🧱 Bricks pulled together' : '↔️ Bricks spread out', { label: 'Undo', run: undoWall });
+}
+// Bricks glide from where they were to where they are now, instead of jumping.
+function slideFrom(before) {
+  const moved = [];
+  for (const b of state.bricks) {
+    const o = before.get(b.id), c = elCache.get(b.id);
+    if (!o || !c) continue;
+    const dx = o[0] - b.x * HW, dy = o[1] - b.y * RH;
+    if (!dx && !dy) continue;
+    c.el.style.transition = 'none';
+    c.el.style.translate = `${dx}px ${dy}px`;
+    moved.push(c.el);
+  }
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    for (const el of moved) { el.style.transition = 'translate .55s cubic-bezier(.2,.8,.2,1)'; el.style.translate = ''; }
+    setTimeout(() => moved.forEach(el => { el.style.transition = ''; }), 650);
+  }));
+}
+
+/* ---------- backup & restore ---------- */
+async function saveBackup() {
+  const data = JSON.stringify({ app: 'brickwall', version: 1, exportedAt: new Date().toISOString(), bricks: state.bricks,
+    layout: { grid: state.settings.grid || 'bond', spacing: state.settings.spacing || 'together' } });
+  const name = `brickwall-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  const file = new File([data], name, { type: 'application/json' });
+  // On phones the share sheet offers "Save to Files" / iCloud Drive; elsewhere it's a normal download.
+  if (isTouch() && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return toast('Backup saved · keep it somewhere private');
+    } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast(`Saved ${name} · keep it somewhere private`);
+}
+
+$('#restoreInput').onchange = async e => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  let incoming, layout = null;
+  try {
+    const file = JSON.parse(await f.text());
+    incoming = file.bricks;
+    layout = file.layout && typeof file.layout === 'object' ? file.layout : null;
+    if (!Array.isArray(incoming) || incoming.some(b => !b || typeof b.text !== 'string' || !Number.isInteger(b.x) || !Number.isInteger(b.y))) throw 0;
+  } catch {
+    return ask({ title: "That file didn't work", body: "It doesn't look like a Brickwall backup. Backups are named like brickwall-backup-2026-11-15.json.", buttons: [{ label: 'OK', value: 0 }] });
+  }
+  const n = incoming.length, here = state.bricks.length;
+  const ok = await ask({
+    title: `Restore ${n} brick${n === 1 ? '' : 's'}?`,
+    body: here ? `This replaces the ${here} brick${here === 1 ? '' : 's'} on your wall now. Save a backup first if you want to keep them.` : 'They’ll be laid back on your wall just as they were.',
+    buttons: [{ label: 'Cancel', value: false }, { label: 'Restore', value: true, style: 'primary' }],
+  });
+  if (!ok) return;
+  if (editing) finishEdit(false);
+  prevView = null; selected = null;
+  state.bricks = [];
+  // Straight rows / columns come back straight: from the backup's own note, or (older backups) from the bricks themselves.
+  const straightFile = layout ? layout.grid === 'straight' : incoming.some(b => Math.abs(b.x + b.y) % 2);
+  if (straightFile) state.settings.grid = 'straight'; else delete state.settings.grid;
+  if (layout && layout.spacing === 'spread') state.settings.spacing = 'spread';
+  else if (layout) delete state.settings.spacing;
+  applyLook();
+  for (const b of incoming) {
+    let x = b.x, y = b.y;
+    if (!straightFile && (x + y) % 2) x++;              // keep the brick pattern even if the file was hand-edited
+    if (at(x, y)) [x, y] = nearestFree(x, y);
+    const nb = { id: String(b.id || uid()), text: b.text.slice(0, MAX), t: Number(b.t) || Date.now(), x, y };
+    if (typeof b.color === 'string' && /^#[0-9a-f]{6}$/i.test(b.color)) nb.color = b.color;
+    if (FONTS[b.font]) nb.font = b.font;
+    if (KINDS[b.kind] && b.kind !== 'plain') {
+      nb.kind = b.kind;
+      const boxes = KINDS[b.kind].boxes;
+      if (boxes) { nb.parts = partsOf(b, boxes).map(p => p.slice(0, MAX)); nb.text = nb.parts.join('\n'); }
+    }
+    state.bricks.push(nb);
+  }
+  commit(); flush(); render(); animateView(fitView());
+  toast(`Restored ${n} brick${n === 1 ? '' : 's'}`);
+};
+
+/* ---------- passcode lock (+ Face ID inside the iPhone app) ---------- */
+async function hashPin(pin, salt) {
+  const enc = new TextEncoder();
+  if (window.crypto && crypto.subtle) {
+    const key = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: enc.encode(salt), iterations: 150000, hash: 'SHA-256' }, key, 256);
+    return [...new Uint8Array(bits)].map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+  return 'basic:' + hash(salt + pin);   // very old browsers without WebCrypto
+}
+const verifyPin = async p => (await hashPin(p, lock.salt)) === lock.hash || 'Wrong passcode, try again';
+
+// Face ID / Touch ID comes from the @aparajita/capacitor-biometric-auth plugin once Brickwall is an iPhone app.
+const bio = {
+  plugin: () => window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.BiometricAuth,
+  async available() {
+    try { const p = this.plugin(); return !!(p && (await p.checkBiometry()).isAvailable); } catch { return false; }
+  },
+  async verify() {
+    try { await this.plugin().authenticate({ reason: 'Unlock your Brickwall', cancelTitle: 'Use passcode' }); return true; } catch { return false; }
+  },
+};
+
+// The 4-digit pad. Resolves with the digits, 'bio' after a Face ID unlock, 'link' for the link under the pad, or null if cancelled.
+function pinPrompt({ title, sub = '', canCancel = true, link = '', useBio = false, check = async () => true }) {
+  return new Promise(resolve => {
+    const box = $('#pin'), dotsEl = box.querySelector('.pin-dots'), dotEls = [...dotsEl.children];
+    let entry = '', busy = false;
+    $('#pinTitle').textContent = title;
+    $('#pinSub').textContent = sub;
+    $('#pinBio').textContent = useBio ? 'Face ID' : '';
+    $('#pinLink').hidden = !link;
+    $('#pinLink').textContent = link;
+    $('#pinCancel').hidden = !canCancel;
+    const show = () => dotEls.forEach((d, i) => d.classList.toggle('on', i < entry.length));
+    async function press(k) {
+      if (busy || !k) return;
+      if (k === 'cancel') return canCancel && done(null);
+      if (k === 'link') return done('link');
+      if (k === 'bio') { if (useBio && await bio.verify()) done('bio'); return; }
+      if (k === 'del') entry = entry.slice(0, -1);
+      else if (entry.length < 4) entry += k;
+      show();
+      if (entry.length < 4) return;
+      busy = true;
+      const ok = await check(entry);
+      busy = false;
+      if (ok === true) return done(entry);
+      $('#pinSub').textContent = ok;
+      dotsEl.classList.remove('shake'); void dotsEl.offsetWidth; dotsEl.classList.add('shake');
+      setTimeout(() => { entry = ''; show(); }, 350);
+    }
+    const onClick = e => { const b = e.target.closest('button'); if (b) press(b.dataset.k); };
+    const onKey = e => {
+      e.stopPropagation();
+      if (/^[0-9]$/.test(e.key)) press(e.key);
+      else if (e.key === 'Backspace') press('del');
+      else if (e.key === 'Escape') press('cancel');
+    };
+    function done(v) {
+      box.classList.remove('open');
+      box.removeEventListener('click', onClick);
+      removeEventListener('keydown', onKey, true);
+      setModal(-1);
+      resolve(v);
+    }
+    box.addEventListener('click', onClick);
+    addEventListener('keydown', onKey, true);
+    setModal(1);
+    show();
+    box.classList.add('open');
+    if (document.activeElement) document.activeElement.blur();   // put the phone keyboard away
+  });
+}
+
+let unlocking = null;
+function unlock() {
+  return unlocking || (unlocking = (async () => {
+    document.body.classList.add('locked');
+    if (editing) finishEdit(false);
+    const canBio = await bio.available();
+    let open = canBio && await bio.verify();
+    while (!open) {
+      const r = await pinPrompt({ title: 'Brickwall is locked', sub: 'Enter your passcode', canCancel: false,
+        link: 'Forgot passcode?', useBio: canBio, check: verifyPin });
+      open = r === 'link' ? await forgotPasscode() : !!r;
+    }
+    document.body.classList.remove('locked', 'covered');
+    unlocking = null;
+  })());
+}
+
+// A forgotten passcode can't be recovered (that's the point), so the only way back in is a fresh start.
+async function forgotPasscode() {
+  const yes = await ask({
+    title: 'Start over?',
+    body: 'Without the passcode, the only way in is to erase every brick on this device and remove the lock. This can’t be undone, but you can restore a backup afterwards if you saved one.',
+    input: { placeholder: 'Type ERASE to confirm', match: 'ERASE' },
+    buttons: [{ label: 'Go back', value: false }, { label: 'Erase everything', value: true, style: 'danger', needsInput: true }],
+  });
+  if (!yes) return false;
+  state.bricks = []; selected = null; lock = null;
+  resetHistory();                                        // erased means erased: no undo back to the old bricks
+  await store.del(LOCK_KEY);
+  flush(); render(); updateMenu();
+  state.view = fitView(); applyView();
+  return true;
+}
+
+async function toggleLock() {
+  if (lock) {
+    const pin = await pinPrompt({ title: 'Turn off passcode', sub: 'Enter your current passcode', check: verifyPin });
+    if (!pin) return;
+    lock = null;
+    await store.del(LOCK_KEY);
+    toast('Passcode lock is off');
+  } else {
+    const first = await pinPrompt({ title: 'Choose a passcode', sub: '4 digits. You’ll need it to open Brickwall.' });
+    if (!first) return;
+    const second = await pinPrompt({ title: 'Confirm passcode', sub: 'Enter it once more', check: async p => p === first || 'Didn’t match, try again' });
+    if (!second) return;
+    const salt = uid() + uid() + uid();
+    lock = { salt, hash: await hashPin(first, salt) };
+    await store.set(LOCK_KEY, JSON.stringify(lock));
+    toast((await bio.available()) ? 'Passcode is on · Face ID can unlock too' : 'Passcode is on · don’t forget it');
+  }
+  updateMenu();
+}
+
+// Hide the wall the moment the app is switched away (so it never shows in the app switcher),
+// and ask for the passcode again if it was away for more than a minute.
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    flush();
+    hiddenAt = Date.now();
+    if (lock) document.body.classList.add('covered');
+  } else if (lock && Date.now() - hiddenAt > LOCK_AFTER) {
+    unlock();
+  } else if (!unlocking) {
+    document.body.classList.remove('covered');
+  }
+});
+
+/* ---------- dictation ----------
+   Uses the browser's built-in speech recognition (Safari on iPhone, Chrome, Edge). The button only appears where it's
+   available. Speech goes to the browser maker's speech service, so the first use explains that and asks first. */
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null;
+// The box being typed in (themed bricks have several), or the brick's first box.
+const editorBox = () => {
+  const a = document.activeElement;
+  return a && a.tagName === 'TEXTAREA' && a.closest('.brick.editing') ? a : bricksLayer.querySelector('.editing textarea');
+};
+const focusEditor = () => { const ta = editorBox(); if (ta) ta.focus({ preventScroll: true }); };
+const micBtn = () => overlay.querySelector('.mic-b');
+const setMic = on => { const m = micBtn(); if (m) { m.classList.toggle('on', on); m.title = on ? 'Stop dictating' : 'Dictate into this brick'; } };
+// Pressing the 🎙️ keeps the cursor (and phone keyboard) in the brick.
+overlay.addEventListener('mousedown', e => { if (e.target.closest('.mic-b')) e.preventDefault(); });
+// Tapping 🎙️ on a tapped (selected) brick opens it for writing and starts listening; tapping again stops.
+async function micTap() {
+  if (rec) return stopDictation();
+  if (!editing) startEdit(selected);
+  if (!editing) return;
+  if (!state.settings.dictationOk) {
+    const ok = await ask({
+      title: 'Dictation', html: true,
+      body: `<p>Speak and your words appear in the brick. To do that, your browser sends what you say to its speech service
+        (Apple on iPhone, Google in Chrome), under that company's privacy terms, but only while the brick's 🎙️ bubble is red.</p>
+        <p>Your bricks themselves still never leave this device.</p>`,
+      buttons: [{ label: 'Not now', value: false }, { label: 'Turn on dictation', value: true, style: 'primary' }],
+    });
+    if (!ok) return focusEditor();
+    state.settings.dictationOk = true; save();
+  }
+  focusEditor();
+  startDictation();
+}
+function startDictation() {
+  const ta = editorBox();
+  if (!ta || !SpeechRec) return;
+  const r = new SpeechRec();
+  r.lang = navigator.language || 'en-US';
+  r.interimResults = true;    // words show up while you're still talking
+  r.continuous = true;
+  const v = ta.value, before = v.slice(0, ta.selectionStart), after = v.slice(ta.selectionEnd);
+  const sep = before && !/\s$/.test(before) ? ' ' : '';
+  r.onresult = ev => {
+    let spoken = '';
+    for (let i = 0; i < ev.results.length; i++) spoken += ev.results[i][0].transcript;
+    spoken = spoken.replace(/\s+/g, ' ').trimStart();
+    const box = editorBox();
+    if (!box) return stopDictation();
+    let text = before + (spoken ? sep + spoken : '');
+    const room = MAX - after.length, over = text.length > room;
+    if (over) text = text.slice(0, room);
+    box.value = text + after;
+    box.setSelectionRange(text.length, text.length);
+    box.dispatchEvent(new Event('input'));
+    if (over || box.value !== text + after) { stopDictation(); toast("Brick's full · lay the next one to keep going"); }
+  };
+  r.onerror = ev => {
+    if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') toast('Microphone is blocked · allow it for Brickwall in your settings');
+    else if (ev.error !== 'aborted' && ev.error !== 'no-speech') toast('Dictation stopped');
+  };
+  r.onend = () => { if (rec === r) { rec = null; setMic(false); } };
+  try { r.start(); } catch { return toast("Dictation couldn't start"); }
+  rec = r;
+  setMic(true);
+}
+function stopDictation() {
+  if (!rec) return;
+  const r = rec;
+  rec = null;
+  setMic(false);
+  try { r.stop(); } catch {}
+}
+
+/* ---------- toolbar + menu ---------- */
+$('#zoomIn').onclick = () => glideZoom(1.3, innerWidth / 2, innerHeight / 2);
+$('#zoomOut').onclick = () => glideZoom(1 / 1.3, innerWidth / 2, innerHeight / 2);
+$('#fit').onclick = () => { if (editing) finishEdit(false); prevView = null; animateView(fitView()); };
+function layAtCenter() {
+  if (editing) finishEdit(false);
+  prevView = null;
+  const spot = nearestFree(...snap(...toWorld(innerWidth / 2, innerHeight / 2)));
+  startEdit(newBrickAt(...spot).id);
+}
+// + Brick opens the format list. Picking one lays a brick in it, and new bricks keep using it until another is picked.
+function closeKindMenu() { $('#kindMenu').classList.remove('open'); $('#addBrick').classList.remove('on'); }
+$('#addBrick').onclick = e => {
+  e.stopPropagation();
+  const m = $('#kindMenu');
+  if (m.classList.contains('open')) return closeKindMenu();
+  closeMenu();
+  const r = $('#addBrick').getBoundingClientRect();
+  m.style.top = r.bottom + 10 + 'px';
+  m.style.left = Math.max(8, Math.min(r.left - 6, innerWidth - 288)) + 'px';
+  const cur = KINDS[state.settings.lastKind] ? state.settings.lastKind : 'plain';
+  m.querySelectorAll('[data-kind]').forEach(b => b.classList.toggle('on', b.dataset.kind === cur));
+  m.classList.add('open');
+  $('#addBrick').classList.add('on');
+};
+$('#kindMenu').onclick = e => {
+  const b = e.target.closest('[data-kind]');
+  if (!b) return;
+  closeKindMenu();
+  state.settings.lastKind = b.dataset.kind === 'plain' ? null : b.dataset.kind;
+  layAtCenter();
+};
+addEventListener('click', e => { if (!e.target.closest('#kindMenu, #addBrick')) closeKindMenu(); });
+
+function updateMenu() {
+  $('#lockLabel').textContent = lock ? 'Turn off passcode' : 'Set a passcode';
+  $('#tipsItem').hidden = !state.settings.hideHint;
+  $('#versionNote').textContent = `Version ${APP_VERSION} · ${MOTTO}`;
+  const n = state.bricks.length;
+  $('#arrangeItem').textContent = n >= ARRANGE_MIN ? '🧩 Arrange in patterns' : `🧩 Arrange in patterns · 🔒 ${n}/${ARRANGE_MIN}`;
+}
+function closeMenu() { $('#menu').classList.remove('open'); $('#menuBtn').classList.remove('on'); }
+$('#menuBtn').onclick = e => {
+  e.stopPropagation();
+  const m = $('#menu');
+  if (m.classList.contains('open')) return closeMenu();
+  closeKindMenu();
+  if (editing) finishEdit(false);
+  const r = $('#toolbar').getBoundingClientRect();
+  m.style.top = r.bottom + 6 + 'px';
+  m.style.left = r.left + 'px';
+  updateMenu();
+  m.classList.add('open');
+  $('#menuBtn').classList.add('on');
+};
+addEventListener('click', e => { if (!e.target.closest('#menu, #menuBtn')) closeMenu(); });
+$('#menu').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  closeMenu();
+  ({
+    colors: pickWallColors,
+    arrange: pickPattern,
+    spacing: toggleSpacing,
+    theme: () => { state.settings.theme = state.settings.theme === 'night' ? 'day' : 'night'; applyLook(); commit(); save();
+      toast(state.settings.theme === 'night' ? '🌙 Night' : '☀️ Day'); },
+    backup: saveBackup,
+    restore: () => $('#restoreInput').click(),
+    lock: toggleLock,
+    news: showHistory,
+    guide: showGuide,
+    tips: () => { state.settings.hideHint = false; commit(); save(); updateMenu(); toast('Typing tips are back'); },
+    help: () => { flush(); location.href = 'support.html'; },
+    privacy: () => { flush(); location.href = 'privacy.html'; },
+    terms: () => { flush(); location.href = 'terms.html'; },
+  })[b.dataset.m]();
+};
+
+/* ---------- start ---------- */
+(async () => {
+  const saved = await load();
+  const needsFit = !saved || saved.needsFit;
+  if (saved) { delete saved.needsFit; state = saved; }
+  state.settings = state.settings || {};
+  state.bricks = state.bricks.filter(b => b.text.trim());   // a brick left blank when the app was closed mid-edit
+  try { lock = JSON.parse(await store.get(LOCK_KEY)); } catch { lock = null; }
+  ready = true;
+  applyLook();
+  resetHistory();
+  render();
+  if (needsFit) state.view = fitView();
+  applyView();
+  updateMenu();
+  if (lock) await unlock();
+  document.body.classList.remove('booting');
+  if (!state.settings.seenGuide) {
+    await showGuide();                                   // brand-new: the guide already covers everything
+    state.settings.seenVersion = APP_VERSION; save();
+  } else {
+    await announceUpdates();
+  }
+})();
+</script>
+</body>
+</html>
